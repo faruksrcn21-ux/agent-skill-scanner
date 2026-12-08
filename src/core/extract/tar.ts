@@ -1,7 +1,7 @@
 // Tar reader (ustar, pax, GNU long names) over an in-memory buffer.
-import type { EntryKind, ExtractContext } from './context.js';
-import { cString, decodeUndeclared, tryUtf8 } from './names.js';
-import { BLOCK, checksumOk, isAllZero, parseNumeric } from './tar-header.js';
+import type { EntryKind, ExtractContext } from './context.ts';
+import { cString, decodeUndeclared, tryUtf8 } from './names.ts';
+import { BLOCK, checksumOk, isAllZero, parseNumeric } from './tar-header.ts';
 
 const roundUp = (n: number): number => Math.ceil(n / BLOCK) * BLOCK;
 const USTAR_POSIX = [0x75, 0x73, 0x74, 0x61, 0x72, 0x00]; // "ustar\0"

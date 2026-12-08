@@ -1,5 +1,5 @@
 // Format detection from magic bytes, never from file extensions (T-E3).
-import { looksLikeTar } from './tar-header.js';
+import { looksLikeTar } from './tar-header.ts';
 
 export type Sniffed = 'zip' | 'gzip' | 'tar' | 'other-archive';
 

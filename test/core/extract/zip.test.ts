@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { extractArchive } from '../../../src/core/extract/index.js';
-import { enc, tar, unicodePathExtra, zip } from '../../helpers/archives.js';
-import { codes, findingFor, paths, text } from './util.js';
+import { extractArchive } from '../../../src/core/extract/index.ts';
+import { enc, tar, unicodePathExtra, zip } from '../../helpers/archives.ts';
+import { codes, findingFor, paths, text } from './util.ts';
 
 function patchU16(archive: Uint8Array, offset: number, value: number): Uint8Array {
   const out = archive.slice();

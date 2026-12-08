@@ -1,4 +1,4 @@
-import type { ExtractResult } from '../../../src/core/extract/index.js';
+import type { ExtractResult } from '../../../src/core/extract/index.ts';
 
 export const codes = (r: ExtractResult): string[] => r.findings.map((f) => f.code);
 

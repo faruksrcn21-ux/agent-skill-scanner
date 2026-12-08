@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { extractArchive } from '../../../src/core/extract/index.js';
-import type { Finding, Severity } from '../../../src/core/types.js';
+import { extractArchive } from '../../../src/core/extract/index.ts';
+import type { Finding, Severity } from '../../../src/core/types.ts';
 import {
   decide,
   EXIT_CODES,
@@ -8,8 +8,8 @@ import {
   runLayer,
   VERDICT_LABELS,
   type Verdict,
-} from '../../../src/core/verdict/index.js';
-import { prng, zip } from '../../helpers/archives.js';
+} from '../../../src/core/verdict/index.ts';
+import { prng, zip } from '../../helpers/archives.ts';
 
 const finding = (severity: Severity, code = `test.${severity}`): Finding => ({
   code,

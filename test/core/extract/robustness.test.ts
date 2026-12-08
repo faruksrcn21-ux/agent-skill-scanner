@@ -1,8 +1,8 @@
 // T-G6: hostile or broken input never throws and never yields a "complete" result it did not earn.
 import { describe, expect, it } from 'vitest';
-import { extractArchive, type ExtractResult } from '../../../src/core/extract/index.js';
-import { enc, gzip, noise, prng, tar, zip } from '../../helpers/archives.js';
-import { codes } from './util.js';
+import { extractArchive, type ExtractResult } from '../../../src/core/extract/index.ts';
+import { enc, gzip, noise, prng, tar, zip } from '../../helpers/archives.ts';
+import { codes } from './util.ts';
 
 const entries = [
   { name: 'pkg/SKILL.md', data: '# Demo\n'.repeat(50) },

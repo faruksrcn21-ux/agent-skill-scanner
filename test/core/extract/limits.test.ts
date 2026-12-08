@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { extractArchive } from '../../../src/core/extract/index.js';
-import { resolveLimits } from '../../../src/core/limits/index.js';
-import { gzip, noise, paxRecord, tar, zip } from '../../helpers/archives.js';
-import { codes, findingFor, paths } from './util.js';
+import { extractArchive } from '../../../src/core/extract/index.ts';
+import { resolveLimits } from '../../../src/core/limits/index.ts';
+import { gzip, noise, paxRecord, tar, zip } from '../../helpers/archives.ts';
+import { codes, findingFor, paths } from './util.ts';
 
 const MiB = 1024 * 1024;
 const zeros = (n: number) => new Uint8Array(n);

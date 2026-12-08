@@ -1,10 +1,10 @@
 // Zip reader over an in-memory buffer. The central directory is the index; every local header is
 // cross-checked against it, because extractors that stream local headers would see something else.
 import { crc32, inflateRawSync } from 'node:zlib';
-import { type EntryKind, type ExtractContext, isOutputTooLarge, zlibCap } from './context.js';
-import { findZipEnd } from './format.js';
-import { decodeDeclaredUtf8, decodeUndeclared } from './names.js';
-import { normalizeEntryPath } from './path.js';
+import { type EntryKind, type ExtractContext, isOutputTooLarge, zlibCap } from './context.ts';
+import { findZipEnd } from './format.ts';
+import { decodeDeclaredUtf8, decodeUndeclared } from './names.ts';
+import { normalizeEntryPath } from './path.ts';
 
 const SIG_LOCAL = 0x04034b50;
 const SIG_CENTRAL = 0x02014b50;

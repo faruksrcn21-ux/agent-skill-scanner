@@ -1,5 +1,5 @@
 // Every finding the extractor can produce, with its threat ID and severity in one place.
-import type { Finding, Severity, ThreatId } from '../types.js';
+import type { Finding, Severity, ThreatId } from '../types.ts';
 
 const ISSUES = {
   // Input and structure (T-G6: anything that cannot be analyzed is INCOMPLETE).

@@ -4,16 +4,16 @@
 // analysis reads the same bytes that were checked here (T-C7). Scanned content never throws out
 // of this module: every error becomes an INCOMPLETE finding.
 import { gunzipSync } from 'node:zlib';
-import type { Limits } from '../limits/index.js';
-import { DEFAULT_LIMITS } from '../limits/index.js';
-import type { Finding } from '../types.js';
-import { ExtractContext, type ExtractedFile, isOutputTooLarge, zlibCap } from './context.js';
-import { sniff } from './format.js';
-import { looksLikeTar } from './tar-header.js';
-import { readTar } from './tar.js';
-import { readZip } from './zip.js';
+import type { Limits } from '../limits/index.ts';
+import { DEFAULT_LIMITS } from '../limits/index.ts';
+import type { Finding } from '../types.ts';
+import { ExtractContext, type ExtractedFile, isOutputTooLarge, zlibCap } from './context.ts';
+import { sniff } from './format.ts';
+import { looksLikeTar } from './tar-header.ts';
+import { readTar } from './tar.ts';
+import { readZip } from './zip.ts';
 
-export type { ExtractedFile } from './context.js';
+export type { ExtractedFile } from './context.ts';
 
 export type ArchiveFormat = 'zip' | 'tar' | 'tar+gzip';
 

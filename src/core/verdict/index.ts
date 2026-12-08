@@ -4,7 +4,7 @@
 // - Fail closed: no layers, an unfinished layer, a malformed finding or an internal error all mean
 //   INCOMPLETE, never NO_FINDINGS (rule 3, T-G6).
 // - The best verdict is "NO FINDINGS (at this analysis depth)", never "safe" (rule 5).
-import type { Finding, Severity, ThreatId } from '../types.js';
+import type { Finding, Severity, ThreatId } from '../types.ts';
 
 export type Verdict = 'NO_FINDINGS' | 'REVIEW' | 'INCOMPLETE' | 'BLOCK';
 

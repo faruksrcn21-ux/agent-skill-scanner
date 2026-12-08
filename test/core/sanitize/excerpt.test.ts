@@ -5,8 +5,8 @@ import {
   sanitizeUntrusted,
   toUntrustedExcerpt,
   UNTRUSTED_LABEL,
-} from '../../../src/core/sanitize/index.js';
-import { fake } from '../../helpers/fake-secrets.js';
+} from '../../../src/core/sanitize/index.ts';
+import { fake } from '../../helpers/fake-secrets.ts';
 
 const codePoints = (s: string): number => [...s].length;
 const DANGEROUS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;

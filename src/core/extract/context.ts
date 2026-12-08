@@ -1,9 +1,9 @@
 // Shared state of one extraction: findings, budgets and the in-memory output.
 import { constants as bufferConstants } from 'node:buffer';
-import type { Limits } from '../limits/index.js';
-import { Report } from './findings.js';
-import { sniff } from './format.js';
-import { normalizeEntryPath, PathRegistry } from './path.js';
+import type { Limits } from '../limits/index.ts';
+import { Report } from './findings.ts';
+import { sniff } from './format.ts';
+import { normalizeEntryPath, PathRegistry } from './path.ts';
 
 /** zlib refuses output caps above the maximum buffer size. */
 export const zlibCap = (cap: number): number => Math.max(1, Math.min(cap, bufferConstants.MAX_LENGTH));
@@ -30,11 +30,14 @@ export class ExtractContext {
   /** Set when extraction had to stop early; the rest of the input was not analyzed. */
   stopped = false;
 
-  constructor(
-    readonly limits: Limits,
-    /** Size of the original (compressed) input, for the overall ratio check (T-B3). */
-    private readonly inputLength: number,
-  ) {}
+  readonly limits: Limits;
+  /** Size of the original (compressed) input, for the overall ratio check (T-B3). */
+  private readonly inputLength: number;
+
+  constructor(limits: Limits, inputLength: number) {
+    this.limits = limits;
+    this.inputLength = inputLength;
+  }
 
   get remainingBytes(): number {
     return this.limits.maxTotalBytes - this.totalBytes;

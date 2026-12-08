@@ -2,11 +2,11 @@
 //
 // Order matters: secrets are masked on the raw text (so their patterns still match), then control
 // and invisible characters are made visible, then the result is truncated on whole display units.
-import { maskSecretsDetailed } from './secrets.js';
-import { visibleUnits } from './visible.js';
+import { maskSecretsDetailed } from './secrets.ts';
+import { visibleUnits } from './visible.ts';
 
-export { maskSecrets } from './secrets.js';
-export { makeVisible } from './visible.js';
+export { maskSecrets } from './secrets.ts';
+export { makeVisible } from './visible.ts';
 
 /** T-G1: maximum length of a quoted excerpt, ellipsis included. */
 export const EXCERPT_MAX_LENGTH = 60;

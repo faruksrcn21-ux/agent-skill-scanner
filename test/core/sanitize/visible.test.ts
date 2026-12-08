@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { makeVisible } from '../../../src/core/sanitize/index.js';
+import { makeVisible } from '../../../src/core/sanitize/index.ts';
 
 // Characters that must never reach a terminal, log or agent unescaped.
 const DANGEROUS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Noncharacter_Code_Point}]/u;

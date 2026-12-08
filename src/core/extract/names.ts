@@ -1,6 +1,6 @@
 // Entry name decoding. Path checks only depend on ASCII characters, which decode identically
 // in UTF-8, CP437 and Latin-1, so a wrong guess here cannot hide a traversal (T-C1, T-C2).
-import type { Report } from './findings.js';
+import type { Report } from './findings.ts';
 
 // ignoreBOM keeps a leading BOM in the name instead of silently dropping it.
 const utf8Strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });

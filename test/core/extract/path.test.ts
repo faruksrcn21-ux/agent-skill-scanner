@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { Report } from '../../../src/core/extract/findings.js';
-import { normalizeEntryPath, PathRegistry } from '../../../src/core/extract/path.js';
+import { Report } from '../../../src/core/extract/findings.ts';
+import { normalizeEntryPath, PathRegistry } from '../../../src/core/extract/path.ts';
 
 function check(raw: string) {
   const report = new Report();

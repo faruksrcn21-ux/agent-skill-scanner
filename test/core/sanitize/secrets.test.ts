@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { maskSecrets } from '../../../src/core/sanitize/index.js';
-import { fake } from '../../helpers/fake-secrets.js';
+import { maskSecrets } from '../../../src/core/sanitize/index.ts';
+import { fake } from '../../helpers/fake-secrets.ts';
 
 describe('T-G5 secret masking', () => {
   it.each([

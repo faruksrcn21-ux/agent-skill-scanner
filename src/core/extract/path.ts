@@ -1,5 +1,5 @@
 // Entry path validation (T-C1, T-C2, T-C5).
-import type { Report } from './findings.js';
+import type { Report } from './findings.ts';
 
 const RESERVED = /^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)$/i;
 // C0 controls, DEL, and characters Windows refuses in file names. ':' also covers drive and ADS tricks.

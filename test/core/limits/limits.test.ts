@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS, LimitsConfigError, resolveLimits } from '../../../src/core/limits/index.js';
+import { DEFAULT_LIMITS, LimitsConfigError, resolveLimits } from '../../../src/core/limits/index.ts';
 
 describe('limits', () => {
   it('defaults match THREAT_MODEL.md (T-B1, T-B2, T-B3)', () => {
