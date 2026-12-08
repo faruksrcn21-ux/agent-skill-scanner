@@ -1,7 +1,7 @@
 // T-A5 / T-B6: parsers run in a worker with memory and time limits; any failure is INCOMPLETE.
 import { afterEach, describe, expect, it } from 'vitest';
 import { Deadline, resolveLimits, type Limits } from '../../../src/core/limits/index.ts';
-import { createParser, parseFailureFinding, type Parser } from '../../../src/core/parse/index.ts';
+import { createParser, IsolatedParser, parseFailureFinding, type Parser } from '../../../src/core/parse/index.ts';
 
 const open: Parser[] = [];
 const parser = (overrides: Partial<Limits> = {}, deadline?: Deadline): Parser => {
@@ -93,5 +93,13 @@ describe('parseFailureFinding', () => {
       severity: 'incomplete',
       untrustedLocation: 'package.json',
     });
+  });
+});
+
+describe('IsolatedParser worker source (T-A3)', () => {
+  it('only starts workers from local files, never data: or remote URLs', () => {
+    const limits = resolveLimits();
+    expect(() => new IsolatedParser(limits, undefined, new URL('data:text/javascript,1'))).toThrow(TypeError);
+    expect(() => new IsolatedParser(limits, undefined, new URL('https://example.invalid/w.js'))).toThrow(TypeError);
   });
 });

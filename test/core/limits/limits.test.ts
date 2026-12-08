@@ -25,6 +25,9 @@ describe('limits', () => {
     expect(DEFAULT_LIMITS.maxFileCount).toBe(5000);
     expect(DEFAULT_LIMITS.maxCompressionRatio).toBe(100);
     expect(DEFAULT_LIMITS.maxDataDepth).toBeGreaterThan(0);
+    expect(DEFAULT_LIMITS.maxAstDepth).toBeGreaterThan(0);
+    expect(resolveLimits({ maxAstDepth: 50 }).maxAstDepth).toBe(50);
+    expect(() => resolveLimits({ maxAstDepth: 0 })).toThrow();
     expect(DEFAULT_LIMITS.parseTimeoutMs).toBeLessThan(DEFAULT_LIMITS.totalTimeoutMs);
     expect(Object.isFrozen(DEFAULT_LIMITS)).toBe(true);
   });

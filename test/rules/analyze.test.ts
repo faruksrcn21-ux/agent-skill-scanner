@@ -1,7 +1,7 @@
 // The rules layer end to end: classification, text rules, parsing and fail-closed behavior (T-G6, T-B6).
 import { afterAll, describe, expect, it } from 'vitest';
 import type { ExtractedFile } from '../../src/core/extract/index.ts';
-import { Deadline, DEFAULT_LIMITS } from '../../src/core/limits/index.ts';
+import { Deadline, DEFAULT_LIMITS, resolveLimits } from '../../src/core/limits/index.ts';
 import { createParser } from '../../src/core/parse/index.ts';
 import { decide } from '../../src/core/verdict/index.ts';
 import { analyzeFiles } from '../../src/rules/index.ts';
@@ -24,6 +24,8 @@ describe('analyzeFiles', () => {
         file('settings.yaml', 'indent: 2\n'),
         file('logo.png', Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0])),
         file('scripts/run.sh', '#!/bin/sh\nnpm run format\n'),
+        file('scripts/format.mjs', "import { readFile } from 'node:fs/promises';\nexport const load = (p) => readFile(p, 'utf8');\n"),
+        file('src/types.ts', 'export interface Options { indent: number }\n'),
       ],
       parser,
     );
@@ -68,11 +70,26 @@ describe('analyzeFiles', () => {
   });
 
   it('marks code without an analyzer as not analyzed (T-G6)', async () => {
-    expect(await codes([file('index.js', 'export const a = 1;\n'), file('tool.py', 'print(1)\n'), file('n.ipynb', '{}')])).toEqual([
-      'file.unanalyzed-code',
-      'file.unanalyzed-code',
-      'file.unanalyzed-code',
+    expect(await codes([file('tool.py', 'print(1)\n'), file('n.ipynb', '{}')])).toEqual(['file.unanalyzed-code', 'file.unanalyzed-code']);
+  });
+
+  it('analyzes JavaScript and TypeScript in the worker (T-E2)', async () => {
+    const out = await analyzeFiles(
+      [file('lib/run.ts', 'export const run = (s: string) => eval(s);\n'), file('bin/cli', '#!/usr/bin/env node\nrequire(name)\n')],
+      parser,
+    );
+    expect(out.findings.map((f) => [f.code, f.untrustedLocation, f.line])).toEqual([
+      ['js.eval-dynamic', 'lib/run.ts', 1],
+      ['js.dynamic-import', 'bin/cli', 2],
     ]);
+    expect(decide([{ layer: 'rules', ...out }]).verdict).toBe('BLOCK');
+  });
+
+  it('reports JS that cannot be analyzed in time as INCOMPLETE (T-B6)', async () => {
+    const big = 'const a = [1, 2, 3].map((x) => x * 2);\n'.repeat(60_000);
+    const out = await analyzeFiles([file('big.js', big)], parser, { limits: resolveLimits({ parseTimeoutMs: 1 }) });
+    expect(out.findings.map((f) => f.code)).toEqual(['parse.timeout']);
+    expect(decide([{ layer: 'rules', ...out }]).verdict).toBe('INCOMPLETE');
   });
 
   it('reports binaries and does not run text rules on them', async () => {
@@ -80,7 +97,7 @@ describe('analyzeFiles', () => {
   });
 
   it('stops when the time budget is spent (T-B6)', async () => {
-    const out = await analyzeFiles([file('a.md', '# a'), file('b.md', '# b')], parser, new Deadline(0));
+    const out = await analyzeFiles([file('a.md', '# a'), file('b.md', '# b')], parser, { deadline: new Deadline(0) });
     expect(out.complete).toBe(false);
     expect(out.findings.map((f) => [f.code, f.untrustedLocation])).toEqual([['rules.budget-exhausted', 'a.md']]);
     expect(decide([{ layer: 'rules', ...out }]).verdict).toBe('INCOMPLETE');

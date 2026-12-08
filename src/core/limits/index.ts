@@ -22,12 +22,19 @@ export interface Limits {
   readonly maxDataDepth: number;
   /** T-B4: maximum number of nodes in parsed data, alias expansions included (billion laughs). */
   readonly maxDataNodes: number;
+  /** T-B4: maximum nesting depth of a JavaScript / TypeScript syntax tree. */
+  readonly maxAstDepth: number;
   /** T-B6: time budget for parsing one file; the worker is killed when it runs out. */
   readonly parseTimeoutMs: number;
   /** T-B6: time budget for the whole scan. */
   readonly totalTimeoutMs: number;
   /** T-A5: heap limit of a parser worker. */
   readonly workerHeapMb: number;
+  /**
+   * T-A5: heap limit of the JavaScript analysis worker. Babel syntax trees take about 80 bytes per
+   * byte of source, so a file at maxFileBytes needs several hundred MB.
+   */
+  readonly jsWorkerHeapMb: number;
   /** T-A5 / T-B4: stack limit of a parser worker. */
   readonly workerStackMb: number;
 }
@@ -44,9 +51,11 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   maxMetadataBytes: 64 * 1024,
   maxDataDepth: 64,
   maxDataNodes: 100_000,
+  maxAstDepth: 1_000,
   parseTimeoutMs: 5_000,
   totalTimeoutMs: 300_000,
   workerHeapMb: 256,
+  jsWorkerHeapMb: 1024,
   workerStackMb: 4,
 });
 

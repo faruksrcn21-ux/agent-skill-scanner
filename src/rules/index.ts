@@ -1,10 +1,11 @@
 // Static detection rules over extracted files. Runs as one analysis layer; never throws. A rule that
 // fails, or a time budget that runs out, makes the layer INCOMPLETE (T-G6, T-B6): never NO FINDINGS.
 import type { ExtractedFile } from '../core/extract/index.ts';
-import type { Deadline } from '../core/limits/index.ts';
-import { type Parser, parseFailureFinding } from '../core/parse/index.ts';
+import { type Deadline, DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
+import { type ParseOutcome, type Parser, parseFailureFinding } from '../core/parse/index.ts';
 import type { LayerOutput } from '../core/verdict/index.ts';
 import { classify } from './classify.ts';
+import { JsAnalyzer } from './js/index.ts';
 import { RuleSink } from './sink.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanMarkdown } from './text/markdown.ts';
@@ -13,8 +14,21 @@ import { scanUnicode } from './text/unicode.ts';
 
 export { RULE_ISSUES, type RuleIssue } from './sink.ts';
 
-async function analyzeFile(file: ExtractedFile, sink: RuleSink, parser: Parser): Promise<void> {
+export interface AnalyzeOptions {
+  readonly limits?: Limits;
+  readonly deadline?: Deadline;
+}
+
+interface Context {
+  readonly sink: RuleSink;
+  readonly parser: Parser;
+  /** Started on the first JS file, closed at the end. */
+  readonly js: () => JsAnalyzer;
+}
+
+async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   const { path } = file;
+  const { sink, parser } = ctx;
   const c = classify(path, file.data);
   if (c.binary) {
     if (c.issue !== undefined) sink.add(c.issue, path);
@@ -28,7 +42,7 @@ async function analyzeFile(file: ExtractedFile, sink: RuleSink, parser: Parser):
   // T-E4: commands in any text file, not only scripts: agents run what they read in docs too.
   sink.addHits(scanShell(text), path);
 
-  const parsed = async (outcome: ReturnType<Parser['parseJson']>): Promise<void> => {
+  const parsed = async (outcome: Promise<ParseOutcome>): Promise<void> => {
     const result = await outcome;
     if (!result.ok) sink.addFinding(parseFailureFinding(result.reason, path));
   };
@@ -45,7 +59,12 @@ async function analyzeFile(file: ExtractedFile, sink: RuleSink, parser: Parser):
     case 'yaml':
       await parsed(parser.parseYaml(text));
       break;
-    case 'js':
+    case 'js': {
+      const result = await ctx.js().analyze(text, path);
+      if (result.ok) sink.addHits(result.hits, path);
+      else sink.addFinding(parseFailureFinding(result.reason, path));
+      break;
+    }
     case 'python':
     case 'notebook':
       sink.add('file.unanalyzed-code', path);
@@ -56,21 +75,28 @@ async function analyzeFile(file: ExtractedFile, sink: RuleSink, parser: Parser):
   }
 }
 
-export async function analyzeFiles(files: readonly ExtractedFile[], parser: Parser, deadline?: Deadline): Promise<LayerOutput> {
+export async function analyzeFiles(files: readonly ExtractedFile[], parser: Parser, options: AnalyzeOptions = {}): Promise<LayerOutput> {
+  const { limits = DEFAULT_LIMITS, deadline } = options;
   const sink = new RuleSink();
+  let js: JsAnalyzer | undefined;
+  const ctx: Context = { sink, parser, js: () => (js ??= new JsAnalyzer(limits, deadline)) };
   let complete = true;
-  for (const file of files) {
-    if (deadline?.expired === true) {
-      sink.add('rules.budget-exhausted', file.path);
-      complete = false;
-      break;
+  try {
+    for (const file of files) {
+      if (deadline?.expired === true) {
+        sink.add('rules.budget-exhausted', file.path);
+        complete = false;
+        break;
+      }
+      try {
+        await analyzeFile(file, ctx);
+      } catch {
+        sink.add('rules.internal-error', file.path);
+        complete = false;
+      }
     }
-    try {
-      await analyzeFile(file, sink, parser);
-    } catch {
-      sink.add('rules.internal-error', file.path);
-      complete = false;
-    }
+  } finally {
+    await js?.close();
   }
   return { findings: sink.findings, complete };
 }

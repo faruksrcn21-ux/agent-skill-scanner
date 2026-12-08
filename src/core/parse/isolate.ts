@@ -7,7 +7,7 @@ import type { WorkerReply, WorkerTask } from './protocol.ts';
 import { type ParseFailure, type ParseOutcome, outcomeOf, toSafeData } from './safe-data.ts';
 
 // Sources run as .ts (tests, Node type stripping); the build runs as .js.
-const WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
+export const PARSER_WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
 
 const FAILURES: ReadonlySet<unknown> = new Set<ParseFailure>([
   'syntax', 'forbidden-key', 'duplicate-key', 'unsupported-key', 'unsupported-tag',
@@ -19,12 +19,16 @@ const fail = (reason: ParseFailure): ParseOutcome => Object.freeze({ ok: false a
 export class IsolatedParser {
   private readonly limits: Limits;
   private readonly deadline: Deadline | undefined;
+  private readonly workerUrl: URL;
   private worker: Worker | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(limits: Limits, deadline?: Deadline) {
+  /** `workerUrl` must be one of our own worker files (a file: URL), never a data: URL or code. */
+  constructor(limits: Limits, deadline?: Deadline, workerUrl: URL = PARSER_WORKER_URL) {
+    if (workerUrl.protocol !== 'file:') throw new TypeError('worker must be a local file (T-A3)');
     this.limits = limits;
     this.deadline = deadline;
+    this.workerUrl = workerUrl;
   }
 
   /** Runs one task after the previous ones; never rejects. */
@@ -45,7 +49,7 @@ export class IsolatedParser {
 
   private spawn(): Worker {
     const { workerHeapMb, workerStackMb } = this.limits;
-    const worker = new Worker(WORKER_URL, {
+    const worker = new Worker(this.workerUrl, {
       env: {}, // V2: secrets in environment variables stay out of reach
       execArgv: [], // no inherited loaders or flags
       stdout: true, // captured and discarded: nothing a parser prints reaches the terminal (T-G2)

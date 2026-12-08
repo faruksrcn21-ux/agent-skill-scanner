@@ -1,0 +1,65 @@
+// Runs the JS analysis in an isolated worker (T-A5, T-B6) and checks every reply on this side: only
+// known issue codes, positive line numbers and bounded excerpts are accepted; anything else is a crash.
+import type { Deadline, Limits } from '../../core/limits/index.ts';
+import { IsolatedParser, type JsFlavor, type ParseFailure, type SafeData } from '../../core/parse/index.ts';
+import { type Hit, RULE_ISSUES, type RuleIssue } from '../sink.ts';
+import { extensionOf } from '../classify.ts';
+
+const JS_WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
+const MAX_HITS = 64;
+const MAX_EXCERPT = 200;
+
+export type JsOutcome = { readonly ok: true; readonly hits: readonly Hit[] } | { readonly ok: false; readonly reason: ParseFailure };
+
+export function jsFlavor(path: string): JsFlavor {
+  const ext = extensionOf(path);
+  if (ext === 'tsx') return 'tsx';
+  return ext === 'ts' || ext === 'mts' || ext === 'cts' ? 'ts' : 'js';
+}
+
+const isIssue = (v: unknown): v is RuleIssue => typeof v === 'string' && Object.hasOwn(RULE_ISSUES, v);
+
+/** Rebuilds the hits from a worker reply; undefined when the reply is not exactly what we expect. */
+export function toHits(value: SafeData): Hit[] | undefined {
+  const raw = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as { hits?: unknown }).hits : undefined;
+  if (!Array.isArray(raw) || raw.length > MAX_HITS) return undefined;
+  const hits: Hit[] = [];
+  for (const item of raw as unknown[]) {
+    if (!Array.isArray(item) || item.length !== 3) return undefined;
+    const [issue, line, excerpt] = item as unknown[];
+    if (!isIssue(issue) || typeof line !== 'number' || !Number.isSafeInteger(line) || line < 0) return undefined;
+    if (typeof excerpt !== 'string' || excerpt.length > MAX_EXCERPT) return undefined;
+    const hit: { -readonly [K in keyof Hit]: Hit[K] } = { issue };
+    if (line > 0) hit.line = line;
+    if (excerpt !== '') hit.excerpt = excerpt;
+    hits.push(hit);
+  }
+  return hits;
+}
+
+export class JsAnalyzer {
+  private readonly isolated: IsolatedParser;
+  private readonly maxAstDepth: number;
+
+  constructor(limits: Limits, deadline?: Deadline) {
+    this.isolated = new IsolatedParser({ ...limits, workerHeapMb: limits.jsWorkerHeapMb }, deadline, JS_WORKER_URL);
+    this.maxAstDepth = limits.maxAstDepth;
+  }
+
+  async analyze(text: string, path: string): Promise<JsOutcome> {
+    const outcome = await this.isolated.run({ kind: 'js', text, flavor: jsFlavor(path), maxAstDepth: this.maxAstDepth });
+    if (!outcome.ok) return outcome;
+    const hits = toHits(outcome.value);
+    return hits === undefined ? { ok: false, reason: 'crash' } : { ok: true, hits };
+  }
+
+  /** Self-check: environment variables visible inside the JS worker (expected: 0). */
+  async probeWorkerEnv(): Promise<number> {
+    const outcome = await this.isolated.run({ kind: 'probe-env' });
+    return outcome.ok && typeof outcome.value === 'number' ? outcome.value : -1;
+  }
+
+  close(): Promise<void> {
+    return this.isolated.close();
+  }
+}

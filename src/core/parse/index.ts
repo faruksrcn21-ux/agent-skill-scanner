@@ -6,6 +6,8 @@ import { IsolatedParser } from './isolate.ts';
 import type { ParseFailure, ParseOutcome } from './safe-data.ts';
 
 export type { ParseFailure, ParseOutcome, SafeData, SafeObject } from './safe-data.ts';
+export { IsolatedParser } from './isolate.ts';
+export type { JsFlavor, WorkerReply, WorkerTask } from './protocol.ts';
 
 export interface Parser {
   parseJson(text: string): Promise<ParseOutcome>;

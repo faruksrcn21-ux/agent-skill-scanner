@@ -1,8 +1,13 @@
-// Messages between the main thread and a parser worker.
+// Messages between the main thread and an isolated worker.
 import type { DataLimits, ParseOutcome } from './safe-data.ts';
+
+/** Syntax flavor of a JavaScript-family file, chosen from its extension. */
+export type JsFlavor = 'js' | 'ts' | 'tsx';
 
 export type WorkerTask =
   | { readonly kind: 'json' | 'yaml'; readonly text: string; readonly limits: DataLimits }
+  /** Static analysis of JavaScript / TypeScript; handled by the rules worker (src/rules/js). */
+  | { readonly kind: 'js'; readonly text: string; readonly flavor: JsFlavor; readonly maxAstDepth: number }
   /** Self-check: how many environment variables the worker can see (expected: 0). */
   | { readonly kind: 'probe-env' };
 
