@@ -1,0 +1,46 @@
+import js from '@eslint/js';
+import { defineConfig } from 'eslint/config';
+import tseslint from 'typescript-eslint';
+
+// T-A3: the scanner core must never be able to execute scanned content.
+const T_A3 = 'Forbidden in src/core (T-A3): scanned content must never be executed.';
+
+const forbiddenModules = [
+  'child_process',
+  'node:child_process',
+  'vm',
+  'node:vm',
+  'module',
+  'node:module',
+].map((name) => ({ name, message: T_A3 }));
+
+export default defineConfig(
+  { ignores: ['dist/', 'node_modules/', 'coverage/'] },
+  js.configs.recommended,
+  tseslint.configs.strict,
+  {
+    rules: {
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-new-func': 'error',
+    },
+  },
+  {
+    files: ['src/core/**/*.ts'],
+    rules: {
+      'no-restricted-imports': ['error', { paths: forbiddenModules }],
+      'no-restricted-syntax': [
+        'error',
+        { selector: 'ImportExpression', message: T_A3 },
+        { selector: "CallExpression[callee.name='require']", message: T_A3 },
+        { selector: 'TSExternalModuleReference', message: T_A3 },
+        { selector: "CallExpression[callee.name='Function']", message: T_A3 },
+        {
+          selector:
+            "MemberExpression[object.name='process'][property.name=/^(binding|_linkedBinding|dlopen)$/]",
+          message: T_A3,
+        },
+      ],
+    },
+  },
+);
