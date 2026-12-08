@@ -55,7 +55,7 @@ export interface Decision {
   readonly counts: Readonly<Record<Severity, number>>;
 }
 
-const OWN_FINDINGS = {
+export const OWN_FINDINGS = {
   'nothing-analyzed': 'No analysis layer ran; nothing was analyzed.',
   'layer-incomplete': 'Analysis layer did not finish; part of the package was not analyzed.',
   'invalid-layer': 'Analysis layer returned a malformed result; its output was not used.',

@@ -43,7 +43,7 @@ describe('T-G1 excerpts', () => {
   });
 
   it('never splits a visible escape token', () => {
-    const out = toUntrustedExcerpt(`${'a'.repeat(55)}‮${'b'.repeat(20)}`).untrusted_excerpt;
+    const out = toUntrustedExcerpt(`${'a'.repeat(55)}\u202e${'b'.repeat(20)}`).untrusted_excerpt;
     expect(out).toBe(`${'a'.repeat(55)}…`);
   });
 

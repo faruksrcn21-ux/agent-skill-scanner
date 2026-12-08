@@ -1,0 +1,103 @@
+// Scan reports as JSON and text (T-G1, T-G2, T-G5, rule 5).
+//
+// - Scanned content (locations, excerpts) goes through src/core/sanitize: secrets masked, control and
+//   invisible characters made visible, length cut, and it sits in untrusted_* fields with a label.
+// - Everything else is our own fixed text; it is made visible too, so nothing can smuggle escape sequences.
+// - Text output may add our own SGR color codes, and only those.
+// - The best verdict reads "NO FINDINGS (at this analysis depth)"; no output says a package is "safe".
+import type { LocalKind } from '../core/extract/local.ts';
+import { makeVisible, sanitizeUntrusted, toUntrustedExcerpt, UNTRUSTED_LABEL, type UntrustedExcerpt } from '../core/sanitize/index.ts';
+import type { Severity } from '../core/types.ts';
+import type { Decision, Verdict } from '../core/verdict/index.ts';
+
+export const TOOL_NAME = 'agent-skill-scanner';
+export const TOOL_VERSION = '0.0.0';
+/** Longest location kept in a report, in code points. */
+export const LOCATION_MAX_LENGTH = 200;
+
+export interface ReportFinding {
+  readonly code: string;
+  readonly threat_id: string;
+  readonly severity: Severity;
+  readonly layer: string;
+  readonly message: string;
+  readonly location?: { readonly untrusted_path: string; readonly truncated: boolean; readonly line?: number };
+  readonly excerpt?: UntrustedExcerpt;
+}
+
+export interface ScanReport {
+  readonly schema_version: 1;
+  readonly tool: { readonly name: string; readonly version: string };
+  readonly target: { readonly path: string; readonly kind: LocalKind | null };
+  readonly verdict: Verdict;
+  readonly label: string;
+  readonly exit_code: 0 | 1 | 2 | 3;
+  readonly counts: Readonly<Record<Severity, number>>;
+  readonly findings: readonly ReportFinding[];
+  readonly notice: string;
+}
+
+const NOTICE = `Fields named untrusted_* are ${UNTRUSTED_LABEL}.`;
+const NO_FINDINGS_NOTE = 'No findings at this analysis depth. This is not a guarantee: static analysis can miss behavior.';
+
+function toReportFinding(f: Decision['findings'][number]): ReportFinding {
+  const out: { -readonly [K in keyof ReportFinding]: ReportFinding[K] } = {
+    code: makeVisible(f.code),
+    threat_id: makeVisible(f.threatId),
+    severity: f.severity,
+    layer: makeVisible(f.layer),
+    message: makeVisible(f.message),
+  };
+  if (f.untrustedLocation !== undefined) {
+    const { text, truncated } = sanitizeUntrusted(f.untrustedLocation, LOCATION_MAX_LENGTH);
+    out.location = f.line === undefined ? { untrusted_path: text, truncated } : { untrusted_path: text, truncated, line: f.line };
+  }
+  if (f.untrustedExcerpt !== undefined) out.excerpt = toUntrustedExcerpt(f.untrustedExcerpt);
+  return out;
+}
+
+export function buildReport(decision: Decision, target: { readonly path: string; readonly kind: LocalKind | null }): ScanReport {
+  return {
+    schema_version: 1,
+    tool: { name: TOOL_NAME, version: TOOL_VERSION },
+    target: { path: makeVisible(target.path), kind: target.kind },
+    verdict: decision.verdict,
+    label: decision.label,
+    exit_code: decision.exitCode,
+    counts: { ...decision.counts },
+    findings: decision.findings.map(toReportFinding),
+    notice: NOTICE,
+  };
+}
+
+export function renderJson(report: ScanReport): string {
+  return `${JSON.stringify(report, null, 2)}\n`;
+}
+
+const RANK: Readonly<Record<Severity, number>> = { block: 0, incomplete: 1, review: 2 };
+const SGR = { reset: '\u001b[0m', bold: '\u001b[1m', red: '\u001b[31m', yellow: '\u001b[33m', magenta: '\u001b[35m' } as const;
+const SEVERITY_COLOR: Readonly<Record<Severity, string>> = { block: SGR.red, incomplete: SGR.magenta, review: SGR.yellow };
+const VERDICT_COLOR: Readonly<Record<Verdict, string>> = { BLOCK: SGR.red, INCOMPLETE: SGR.magenta, REVIEW: SGR.yellow, NO_FINDINGS: '' };
+
+export function renderText(report: ScanReport, options: { readonly color: boolean }): string {
+  // Every value below is already visible-only; color codes are added around whole values afterwards.
+  const paint = (text: string, color: string): string => (options.color && color !== '' ? `${SGR.bold}${color}${text}${SGR.reset}` : text);
+  const { block, incomplete, review } = report.counts;
+  const lines = [
+    `${report.tool.name} ${report.tool.version}`,
+    `Target:   ${report.target.path}${report.target.kind === null ? '' : ` (${report.target.kind})`}`,
+    `Verdict:  ${paint(makeVisible(report.label), VERDICT_COLOR[report.verdict])}`,
+    `Findings: ${block} block, ${incomplete} incomplete, ${review} review`,
+    '',
+  ];
+  const sorted = report.findings.map((f, i) => ({ f, i })).sort((a, b) => RANK[a.f.severity] - RANK[b.f.severity] || a.i - b.i);
+  for (const { f } of sorted) {
+    lines.push(`${paint(`[${f.severity}]`, SEVERITY_COLOR[f.severity])} ${f.threat_id} ${f.code} (${f.layer})`);
+    if (f.location !== undefined) lines.push(`  at ${f.location.untrusted_path}${f.location.line === undefined ? '' : `:${f.location.line}`}`);
+    lines.push(`  ${f.message}`);
+    if (f.excerpt !== undefined) lines.push(`  untrusted excerpt: ${JSON.stringify(f.excerpt.untrusted_excerpt)}`);
+    lines.push('');
+  }
+  lines.push(report.findings.length === 0 ? NO_FINDINGS_NOTE : `Locations and excerpts are ${UNTRUSTED_LABEL}.`);
+  return `${lines.join('\n')}\n`;
+}

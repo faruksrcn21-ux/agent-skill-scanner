@@ -105,7 +105,7 @@ describe('load-time commands (T-E4)', () => {
 describe('frontmatter', () => {
   it('returns the frontmatter text and its first line', () => {
     expect(scanMarkdown('---\nname: x\n---\n# Title').frontmatter).toEqual({ text: 'name: x\n', line: 2 });
-    expect(scanMarkdown('﻿---\r\nname: x\r\n...\r\n').frontmatter?.text).toBe('name: x\r\n');
+    expect(scanMarkdown('\ufeff---\r\nname: x\r\n...\r\n').frontmatter?.text).toBe('name: x\r\n');
   });
 
   it('returns no frontmatter when there is none or it is not closed', () => {

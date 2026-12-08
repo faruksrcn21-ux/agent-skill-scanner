@@ -67,7 +67,7 @@ describe('text files', () => {
 
   it('keeps a BOM in the text', () => {
     const c = classify('a.md', Uint8Array.from([0xef, 0xbb, 0xbf, 0x61]));
-    expect(c.binary ? null : c.text).toBe('﻿a');
+    expect(c.binary ? null : c.text).toBe('\ufeffa');
   });
 });
 

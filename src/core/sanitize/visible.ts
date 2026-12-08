@@ -3,7 +3,7 @@
 
 // Format characters (bidi controls, zero-width, tags, BOM, soft hyphen), line/paragraph separators,
 // lone surrogates, noncharacters, and invisible letters that render as blanks.
-const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Noncharacter_Code_Point}͏ᅟᅠㅤﾠ]/u;
+const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Noncharacter_Code_Point}\u034f\u115f\u1160\u3164\uffa0]/u;
 
 const isVariationSelector = (cp: number): boolean =>
   (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef);
@@ -24,7 +24,7 @@ export function visibleUnits(text: string): string[] {
     else if (cp === 0x7f) unit = '␡'; // ␡
     else if (cp >= 0x80 && cp <= 0x9f) unit = token(cp); // C1, including the 8-bit CSI
     else if (isVariationSelector(cp)) {
-      // One text/emoji presentation selector after a visible character is ordinary (❤️).
+      // One text/emoji presentation selector after a visible character is ordinary (❤\ufe0f).
       // Anything else is a known way to smuggle data in invisible selectors.
       if (!(afterVisibleBase && (cp === 0xfe0e || cp === 0xfe0f))) unit = token(cp);
     } else if (INVISIBLE.test(ch)) unit = token(cp);

@@ -32,7 +32,7 @@ export function createParser(limits: Limits = DEFAULT_LIMITS, deadline?: Deadlin
   });
 }
 
-const FAILURE_FINDINGS: Readonly<Record<ParseFailure, readonly [ThreatId, string]>> = Object.freeze({
+export const FAILURE_FINDINGS: Readonly<Record<ParseFailure, readonly [ThreatId, string]>> = Object.freeze({
   syntax: ['T-G6', 'File could not be parsed; it was not analyzed.'],
   'forbidden-key': ['T-A4', 'File contains a prototype key (__proto__, constructor, prototype); it was not analyzed.'],
   'duplicate-key': ['T-A4', 'File contains duplicate keys; parsers disagree on which value wins.'],

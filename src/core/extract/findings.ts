@@ -1,7 +1,7 @@
 // Every finding the extractor can produce, with its threat ID and severity in one place.
 import type { Finding, Severity, ThreatId } from '../types.ts';
 
-const ISSUES = {
+export const EXTRACT_ISSUES = {
   // Input and structure (T-G6: anything that cannot be analyzed is INCOMPLETE).
   'input-too-large': ['T-B1', 'incomplete', 'Input archive exceeds the size limit; it was not analyzed.'],
   'unknown-format': ['T-E3', 'incomplete', 'Input is not a supported archive format (zip, tar, tar.gz); it was not analyzed.'],
@@ -13,12 +13,14 @@ const ISSUES = {
   'unsupported-zip-feature': ['T-G6', 'incomplete', 'Archive uses ZIP64 or multi-disk features, which are not supported.'],
   'unsupported-tar-feature': ['T-G6', 'incomplete', 'Archive uses an unsupported tar feature (sparse files, base-256 numbers, global path or size).'],
   'internal-error': ['T-G6', 'incomplete', 'Internal extractor error; analysis is incomplete.'],
+  unreadable: ['T-G6', 'incomplete', 'File or directory could not be read; it was not analyzed.'],
+  'changed-during-read': ['T-C3', 'incomplete', 'File changed while it was read (possibly swapped for a link); it was not analyzed.'],
 
   // Resource limits.
   'file-too-large': ['T-B1', 'incomplete', 'File exceeds the per-file size limit and was not analyzed.'],
   'metadata-too-large': ['T-B1', 'incomplete', 'Tar metadata record exceeds the size limit.'],
-  'file-count-exceeded': ['T-B2', 'incomplete', 'Archive exceeds the entry count limit; remaining entries were not analyzed.'],
-  'total-size-exceeded': ['T-B3', 'incomplete', 'Archive exceeds the total uncompressed size limit; extraction stopped.'],
+  'file-count-exceeded': ['T-B2', 'incomplete', 'Package exceeds the entry count limit; remaining entries were not analyzed.'],
+  'total-size-exceeded': ['T-B3', 'incomplete', 'Package exceeds the total size limit; reading stopped.'],
   'size-mismatch': ['T-B3', 'incomplete', 'Declared entry size does not match the actual data.'],
   'compression-ratio-exceeded': ['T-B3', 'block', 'Compression ratio exceeds the limit (possible decompression bomb); extraction stopped.'],
   'overlapping-entries': ['T-B3', 'block', 'Zip entries overlap each other (decompression bomb technique); extraction stopped.'],
@@ -27,8 +29,8 @@ const ISSUES = {
   'path-traversal': ['T-C1', 'block', 'Entry path escapes the extraction root (zip slip).'],
   'non-canonical-path': ['T-C1', 'review', 'Entry path contains ".." segments.'],
   'absolute-path': ['T-C2', 'block', 'Entry path is absolute.'],
-  'link-entry': ['T-C3', 'block', 'Archive contains a symlink or hardlink entry; it was not extracted.'],
-  'special-file': ['T-C4', 'block', 'Archive contains a device file, FIFO or socket; it was not extracted.'],
+  'link-entry': ['T-C3', 'block', 'Package contains a symlink or hardlink; it was not followed or extracted.'],
+  'special-file': ['T-C4', 'block', 'Package contains a device file, FIFO or socket; it was not opened.'],
   'windows-reserved-name': ['T-C5', 'review', 'Entry path uses a reserved Windows device name.'],
   'backslash-separator': ['T-C5', 'review', 'Entry path uses backslash separators.'],
   'invalid-path-character': ['T-C5', 'review', 'Entry path contains control characters, characters invalid on Windows, or a trailing dot or space.'],
@@ -42,13 +44,13 @@ const ISSUES = {
   'nested-archive': ['T-E3', 'incomplete', 'File is itself an archive; its contents were not analyzed.'],
 } as const satisfies Record<string, readonly [ThreatId, Severity, string]>;
 
-export type ExtractIssue = keyof typeof ISSUES;
+export type ExtractIssue = keyof typeof EXTRACT_ISSUES;
 
 export class Report {
   readonly findings: Finding[] = [];
 
   add(issue: ExtractIssue, untrustedLocation?: string): void {
-    const [threatId, severity, message] = ISSUES[issue];
+    const [threatId, severity, message] = EXTRACT_ISSUES[issue];
     const base = { code: `extract.${issue}`, threatId, severity, message };
     this.findings.push(Object.freeze(untrustedLocation === undefined ? base : { ...base, untrustedLocation }));
   }

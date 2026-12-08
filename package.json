@@ -4,6 +4,13 @@
   "private": true,
   "description": "Static pre-install scanner for AI agent skills and MCP servers.",
   "type": "module",
+  "bin": {
+    "agent-skill-scanner": "dist/cli/bin.js"
+  },
+  "files": [
+    "dist/",
+    "vendor/"
+  ],
   "engines": {
     "node": ">=22.12.0"
   },

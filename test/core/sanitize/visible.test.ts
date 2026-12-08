@@ -21,18 +21,18 @@ describe('T-G2 control characters', () => {
 
 describe('T-E6 invisible and bidi characters', () => {
   it.each([
-    ['‮', 'U+202E'], // right-to-left override (Trojan Source)
-    ['⁦', 'U+2066'],
-    ['⁩', 'U+2069'],
-    ['‏', 'U+200F'],
+    ['\u202e', 'U+202E'], // right-to-left override (Trojan Source)
+    ['\u2066', 'U+2066'],
+    ['\u2069', 'U+2069'],
+    ['\u200f', 'U+200F'],
     ['؜', 'U+061C'],
-    ['​', 'U+200B'], // zero width space
-    ['‍', 'U+200D'],
-    ['⁠', 'U+2060'],
-    ['﻿', 'U+FEFF'],
-    ['­', 'U+00AD'],
-    [' ', 'U+2028'],
-    ['ㅤ', 'U+3164'], // Hangul filler
+    ['\u200b', 'U+200B'], // zero width space
+    ['\u200d', 'U+200D'],
+    ['\u2060', 'U+2060'],
+    ['\ufeff', 'U+FEFF'],
+    ['\u00ad', 'U+00AD'],
+    ['\u2028', 'U+2028'],
+    ['\u3164', 'U+3164'], // Hangul filler
     ['\u{e0041}', 'U+E0041'], // Unicode tag character ("ASCII smuggling")
     ['\u{e0100}', 'U+E0100'], // supplementary variation selector
     ['\ud800', 'U+D800'], // lone surrogate
@@ -42,9 +42,9 @@ describe('T-E6 invisible and bidi characters', () => {
   });
 
   it('makes runs of variation selectors visible (data smuggled in selectors)', () => {
-    expect(makeVisible('x️️')).toBe('x️⟦U+FE0F⟧');
-    expect(makeVisible('️x')).toBe('⟦U+FE0F⟧x');
-    expect(makeVisible('x︁')).toBe('x⟦U+FE01⟧');
+    expect(makeVisible('x\ufe0f\ufe0f')).toBe('x\ufe0f⟦U+FE0F⟧');
+    expect(makeVisible('\ufe0fx')).toBe('⟦U+FE0F⟧x');
+    expect(makeVisible('x\ufe01')).toBe('x⟦U+FE01⟧');
   });
 
   it('leaves no dangerous code point anywhere in the BMP, tags or supplementary selectors', () => {
@@ -64,7 +64,7 @@ describe('makeVisible keeps ordinary text (negative)', () => {
     'plain ASCII text: a = b + 1;',
     'Türkçe: çğıöşü ÇĞİÖŞÜ',
     'العربية: مرحبا بالعالم',
-    'emoji: 😀 👍🏽 ❤️ ☺︎',
+    'emoji: 😀 👍🏽 ❤\ufe0f ☺\ufe0e',
     '中文 日本語 한국어',
   ])('%s', (text) => {
     expect(makeVisible(text)).toBe(text);

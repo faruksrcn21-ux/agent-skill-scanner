@@ -104,7 +104,7 @@ export function resolveLimits(overrides: Partial<Limits> = {}): Limits {
   for (const key of KEYS) {
     const value = Object.hasOwn(overrides, key) ? overrides[key] : DEFAULT_LIMITS[key];
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
-      throw new LimitsConfigError(`Invalid limit "${key}": expected a positive safe integer.`);
+      throw new LimitsConfigError(`Invalid limit "${key}": expected a positive whole number.`);
     }
     resolved[key] = value;
   }

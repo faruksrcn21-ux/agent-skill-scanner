@@ -42,7 +42,7 @@ async function analyzeNotebook(ctx: Context, path: string, text: string): Promis
   if (!parsed.ok) return sink.addFinding(parseFailureFinding(parsed.reason, path));
   const parts = notebookParts(parsed.value);
   if (parts === undefined) return sink.addFinding(parseFailureFinding('syntax', path));
-  // JSON escapes (‮, \n) hid these from the scans of the raw file: scan the decoded cells again.
+  // JSON escapes (\u202e, \n) hid these from the scans of the raw file: scan the decoded cells again.
   sink.addHits(withoutLines(scanUnicode(parts.python, true)), path);
   sink.addHits(withoutLines(scanUnicode(parts.text, false)), path);
   sink.addHits(withoutLines(scanInstructions(`${parts.text}\n\n${parts.python}`)), path);
