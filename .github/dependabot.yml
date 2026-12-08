@@ -10,6 +10,11 @@ updates:
     # A version must be public for a week before it is proposed: most hijacked releases are pulled sooner.
     cooldown:
       default-days: 7
+    ignore:
+      # The Node type definitions must match the oldest supported Node (package.json engines), so the compiler
+      # rejects APIs that Node does not have yet. Raise it together with engines, never on its own.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

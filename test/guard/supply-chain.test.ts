@@ -9,6 +9,7 @@ const pkg = JSON.parse(read('package.json')) as {
   scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
   devDependencies?: Record<string, string>;
+  engines?: { node?: string };
 };
 const lock = JSON.parse(read('package-lock.json')) as {
   lockfileVersion: number;
@@ -27,6 +28,14 @@ describe('package.json (T-H1, T-H2)', () => {
   it('pins every dependency to an exact version', () => {
     const ranges = Object.entries({ ...pkg.dependencies, ...pkg.devDependencies }).filter(([, v]) => !/^\d+\.\d+\.\d+$/.test(v));
     expect(ranges).toEqual([]);
+  });
+
+  it('uses the Node type definitions of the oldest supported Node', () => {
+    // Newer types would let code use APIs that the oldest supported Node does not have.
+    const engine = /^>=(\d+)\./.exec(pkg.engines?.node ?? '')?.[1];
+    const types = /^(\d+)\./.exec(pkg.devDependencies?.['@types/node'] ?? '')?.[1];
+    expect(engine).toBeDefined();
+    expect(types).toBe(engine);
   });
 
   it('has no install-time scripts of its own', () => {
