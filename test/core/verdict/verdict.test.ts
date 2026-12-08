@@ -199,3 +199,41 @@ describe('rule 5: wording', () => {
     expect(VERDICT_LABELS.NO_FINDINGS).toBe('NO FINDINGS (at this analysis depth)');
   });
 });
+
+describe('fail-closed paths are named (T-G6)', () => {
+  it('a layer that is not an object or has no findings list is invalid-layer', () => {
+    for (const bad of [null, 'x', { layer: 'rules', complete: true }]) {
+      const d = decide([bad as unknown as LayerResult]);
+      expect(d.verdict).toBe('INCOMPLETE');
+      expect(d.findings.map((f) => f.code)).toEqual(['verdict.invalid-layer']);
+    }
+    expect(decide('not a list' as unknown as LayerResult[]).findings.map((f) => f.code)).toEqual(['verdict.invalid-layer']);
+  });
+
+  it('an error while combining layers is internal-error, never NO FINDINGS', () => {
+    const hostile = {
+      layer: 'rules',
+      complete: true,
+      get findings(): never {
+        throw new Error('boom');
+      },
+    };
+    const d = decide([hostile as unknown as LayerResult]);
+    expect(d.verdict).toBe('INCOMPLETE');
+    expect(d.findings.map((f) => f.code)).toEqual(['verdict.internal-error']);
+  });
+
+  it('an unexpected error inside extraction is internal-error', () => {
+    const bytes = zip([{ name: 'a.txt', data: 'x' }]);
+    // Every access but the length throws, as an unforeseen bug deep in a reader would.
+    const hostile = new Proxy(bytes, {
+      get(target, key) {
+        if (key === 'length') return target.length;
+        throw new Error('boom');
+      },
+    });
+    const out = extractArchive(hostile);
+    expect(out.complete).toBe(false);
+    expect(out.findings.map((f) => f.code)).toContain('extract.internal-error');
+  });
+});

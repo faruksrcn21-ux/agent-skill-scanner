@@ -742,7 +742,9 @@ class Analysis {
     if (target === undefined || typeof target.v === 'number' || index === undefined) return undefined;
     const seq = target.v;
     if (index.type === 'slice') {
-      const m = /^\s*(-?\d+)?\s*:\s*(-?\d+)?\s*(?::\s*(-?\d+)?\s*)?$/.exec(index.text ?? '');
+      // T-B5: whitespace is removed first; adjacent \s* around optional groups backtrack quadratically.
+      const slice = (index.text ?? '').replace(/\s+/g, '');
+      const m = slice.length > 64 ? null : /^(-?\d+)?:(-?\d+)?(?::(-?\d+)?)?$/.exec(slice);
       if (m === null) return undefined;
       const step = m[3] === undefined ? 1 : Number(m[3]);
       if (step === -1 && m[1] === undefined && m[2] === undefined) {

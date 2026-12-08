@@ -187,20 +187,20 @@ Bunlar dürüstçe kabul edilmiş sınırlardır; README'de de yer alır.
 
 Bu kutuların hepsi işaretlenmeden v0.1 yayınlanmaz.
 
-- [ ] Çekirdekte `child_process` / `vm` / `eval` / `new Function` / dinamik `import()` yok (T-A3), CI'da denetleniyor
-- [ ] Hiçbir kod kurulmuyor, import edilmiyor, çalıştırılmıyor (T-A1, T-A2)
-- [ ] YAML/JSON güvenli okunuyor, prototype pollution engelli (T-A4)
-- [ ] Parsing `worker_thread` içinde, bellek ve süre limitli (T-A5, T-B6)
-- [ ] Dosya boyutu, dosya sayısı, AST derinliği limitleri (T-B1, T-B2, T-B4)
-- [ ] Tüm regex'ler ReDoS testinden geçiyor (T-B5)
-- [ ] Güvenli arşiv açma: zip slip, mutlak yol, link, aygıt dosyası, zip bomb, Windows isimleri (T-B3, T-C1…C5)
-- [ ] Geçici klasör `0700` ve her durumda siliniyor (T-C6)
-- [ ] Varsayılan olarak sıfır ağ isteği, sıfır telemetri (T-D4, T-J1)
-- [ ] Gizleme, dinamik çağrı, binary, markdown shell blokları, aşamalı yükleme kuralları (T-E1…E5)
-- [ ] Unicode hileleri ve gizli markdown içeriği (T-E6, T-E7)
-- [ ] Hakeme hitap eden metin kuralı (T-E9)
-- [ ] Alıntı kırpma, kontrol karakteri temizleme, sır maskeleme (T-G1, T-G2, T-G5)
-- [ ] Her iç hata → `INCOMPLETE` + çıkış kodu 3; testle zorunlu (T-G6)
+- [x] Çekirdekte `child_process` / `vm` / `eval` / `new Function` / dinamik `import()` yok (T-A3), CI'da denetleniyor — test/guard/forbidden-apis.test.ts, ESLint
+- [x] Hiçbir kod kurulmuyor, import edilmiyor, çalıştırılmıyor (T-A1, T-A2) — test/guard/forbidden-apis.test.ts, worker env testi
+- [x] YAML/JSON güvenli okunuyor, prototype pollution engelli (T-A4) — test/core/parse
+- [x] Parsing `worker_thread` içinde, bellek ve süre limitli (T-A5, T-B6) — test/core/parse, test/rules/code-worker.test.ts
+- [x] Dosya boyutu, dosya sayısı, AST derinliği limitleri (T-B1, T-B2, T-B4) — test/core/limits, *-bombs.test.ts
+- [x] Tüm regex'ler ReDoS testinden geçiyor (T-B5) — test/rules/redos.test.ts, test/rules/redos-code.test.ts
+- [x] Güvenli arşiv açma: zip slip, mutlak yol, link, aygıt dosyası, zip bomb, Windows isimleri (T-B3, T-C1…C5) — test/core/extract
+- [x] Geçici klasör `0700` ve her durumda siliniyor (T-C6) — tasarım gereği yok: arşivler bellekte açılır, diske yazılmaz; test/guard/no-disk-writes.test.ts
+- [x] Varsayılan olarak sıfır ağ isteği, sıfır telemetri (T-D4, T-J1) — test/guard/no-network.test.ts, ESLint
+- [x] Gizleme, dinamik çağrı, binary, markdown shell blokları, aşamalı yükleme kuralları (T-E1…E5) — test/rules/js.test.ts, python.test.ts, shell.test.ts, markdown.test.ts
+- [x] Unicode hileleri ve gizli markdown içeriği (T-E6, T-E7) — test/rules/text.test.ts, markdown.test.ts
+- [x] Hakeme hitap eden metin kuralı (T-E9) — test/rules/instructions.test.ts
+- [x] Alıntı kırpma, kontrol karakteri temizleme, sır maskeleme (T-G1, T-G2, T-G5) — test/core/sanitize, test/report
+- [x] Her iç hata → `INCOMPLETE` + çıkış kodu 3; testle zorunlu (T-G6) — test/core/verdict, test/cli, test/rules/analyze.test.ts
 - [ ] Lockfile, trusted publishing, provenance, 2FA, `SECURITY.md` (T-H1, T-H2, T-H5)
-- [ ] Test örnekleri etkisizleştirilmiş (T-J2)
-- [ ] Her kuralın en az bir pozitif ve bir negatif testi var
+- [x] Test örnekleri etkisizleştirilmiş (T-J2) — test/guard/defanged-fixtures.test.ts (tüm URLler example.invalid)
+- [x] Her kuralın en az bir pozitif ve bir negatif testi var — test/guard/finding-coverage.test.ts (her bulgu kodu en az bir testte); negatif testler modül testlerinde

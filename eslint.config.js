@@ -14,6 +14,13 @@ const forbiddenModules = [
   'node:module',
 ].map((name) => ({ name, message: T_A3 }));
 
+// T-D4, T-J1: the scanner makes no network request and sends no telemetry.
+const T_D4 = 'Forbidden in src/ (T-D4, T-J1): the scanner makes no network requests.';
+const networkModules = ['http', 'https', 'http2', 'net', 'tls', 'dgram', 'dns', 'dns/promises', 'undici', 'inspector']
+  .flatMap((name) => [name, `node:${name}`])
+  .map((name) => ({ name, message: T_D4 }));
+const networkGlobals = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'navigator'].map((name) => ({ name, message: T_D4 }));
+
 export default defineConfig(
   { ignores: ['dist/', 'node_modules/', 'coverage/'] },
   js.configs.recommended,
@@ -33,7 +40,8 @@ export default defineConfig(
   {
     files: ['src/core/**/*.ts', 'src/rules/**/*.ts', 'src/report/**/*.ts', 'src/cli/**/*.ts'],
     rules: {
-      'no-restricted-imports': ['error', { paths: forbiddenModules }],
+      'no-restricted-imports': ['error', { paths: [...forbiddenModules, ...networkModules] }],
+      'no-restricted-globals': ['error', ...networkGlobals],
       'no-restricted-syntax': [
         'error',
         { selector: 'ImportExpression', message: T_A3 },
