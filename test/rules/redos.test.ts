@@ -1,6 +1,8 @@
 // T-B5: every text rule runs in roughly linear time on adversarial input. Each input is about 1 MB,
 // built to make backtracking regexes explode (long runs of partial matches with no completion).
 import { describe, expect, it } from 'vitest';
+import { pathCapabilities, shellCapabilities } from '../../src/rules/claims/capability.ts';
+import { claimedCapabilities } from '../../src/rules/claims/claims.ts';
 import type { Hit } from '../../src/rules/sink.ts';
 import { scanInstructions } from '../../src/rules/text/instructions.ts';
 import { scanMarkdown } from '../../src/rules/text/markdown.ts';
@@ -17,6 +19,9 @@ const ALL: readonly [string, (t: string) => unknown][] = [
   ['markdown', (t) => scanMarkdown(t).hits],
   ['instructions', scanInstructions],
   ['unicode', (t): Hit[] => scanUnicode(t, true)],
+  ['shell capabilities', shellCapabilities],
+  ['path capabilities', pathCapabilities],
+  ['claims', claimedCapabilities],
 ];
 
 const INPUTS: readonly [string, string][] = [
@@ -40,7 +45,13 @@ const INPUTS: readonly [string, string][] = [
   ['Arabic words', fill('تجاهل ')],
   ['mixed scripts', fill('aа')],
   ['many lines', fill('x\n')],
-  ['continuations', fill('a \\\n')],
+  ['dot folders', fill('.ssh.aws.')],
+  ['separators', fill('/~/')],
+  ['service commands', fill('launchctl systemctl --user ')],
+  ['pipes', fill('| ')],
+  ['claim stems', fill('net auth sched ')],
+  ['Arabic articles', fill('وال')],
+  ['continuations',fill('a \\\n')],
 ];
 
 describe('linear time on adversarial input (T-B5)', () => {

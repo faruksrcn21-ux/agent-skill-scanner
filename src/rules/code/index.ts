@@ -3,6 +3,7 @@
 // is treated as a crash.
 import type { Deadline, Limits } from '../../core/limits/index.ts';
 import { IsolatedParser, type JsFlavor, type ParseFailure, type SafeData } from '../../core/parse/index.ts';
+import { CAP_EXCERPT, CAPABILITIES, type CapEvidence, type Capability } from '../claims/capability.ts';
 import { extensionOf } from '../classify.ts';
 import { type Hit, RULE_ISSUES, type RuleIssue } from '../sink.ts';
 
@@ -11,7 +12,9 @@ const MAX_HITS = 64;
 const MAX_EXCERPT = 200;
 
 export type CodeLanguage = 'js' | 'python';
-export type CodeOutcome = { readonly ok: true; readonly hits: readonly Hit[] } | { readonly ok: false; readonly reason: ParseFailure };
+export type CodeOutcome =
+  | { readonly ok: true; readonly hits: readonly Hit[]; readonly caps: readonly CapEvidence[] }
+  | { readonly ok: false; readonly reason: ParseFailure };
 
 export function jsFlavor(path: string): JsFlavor {
   const ext = extensionOf(path);
@@ -39,6 +42,27 @@ export function toHits(value: SafeData): Hit[] | undefined {
   return hits;
 }
 
+const isCapability = (v: unknown): v is Capability => typeof v === 'string' && (CAPABILITIES as readonly string[]).includes(v);
+
+/** Rebuilds the capability evidence from a worker reply (one per capability); undefined when malformed. */
+export function toCaps(value: SafeData): CapEvidence[] | undefined {
+  const raw = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as { caps?: unknown }).caps : undefined;
+  if (!Array.isArray(raw) || raw.length > CAPABILITIES.length) return undefined;
+  const caps: CapEvidence[] = [];
+  for (const item of raw as unknown[]) {
+    if (!Array.isArray(item) || item.length !== 3) return undefined;
+    const [cap, line, excerpt] = item as unknown[];
+    if (!isCapability(cap) || caps.some((c) => c.cap === cap)) return undefined;
+    if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 0) return undefined;
+    if (typeof excerpt !== 'string' || excerpt.length > CAP_EXCERPT) return undefined;
+    const e: { -readonly [K in keyof CapEvidence]: CapEvidence[K] } = { cap };
+    if (line > 0) e.line = line;
+    if (excerpt !== '') e.excerpt = excerpt;
+    caps.push(e);
+  }
+  return caps;
+}
+
 export class CodeAnalyzer {
   private readonly isolated: IsolatedParser;
   private readonly maxAstDepth: number;
@@ -55,7 +79,8 @@ export class CodeAnalyzer {
     );
     if (!outcome.ok) return outcome;
     const hits = toHits(outcome.value);
-    return hits === undefined ? { ok: false, reason: 'crash' } : { ok: true, hits };
+    const caps = toCaps(outcome.value);
+    return hits === undefined || caps === undefined ? { ok: false, reason: 'crash' } : { ok: true, hits, caps };
   }
 
   /** Self-check: environment variables visible inside the code worker (expected: 0). */

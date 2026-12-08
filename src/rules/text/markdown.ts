@@ -14,6 +14,8 @@ export interface Frontmatter {
 export interface MarkdownScan {
   readonly hits: Hit[];
   readonly frontmatter?: Frontmatter;
+  /** The text of fenced code blocks (data blocks such as json or text excluded), every other line blank, so line numbers match the file (T-E15). */
+  readonly code: string;
 }
 
 const COMMENT_WORDS = 5;
@@ -29,6 +31,11 @@ const HIDDEN_ATTRIBUTE = /<[a-z][a-z0-9-]{0,20}(?:\s[^<>\n]{0,500})?\shidden(?=[
 const HIDDEN_STYLE =
   /style\s{0,3}=\s{0,3}["'][^"'\n]{0,500}(?:display\s{0,3}:\s{0,3}none|visibility\s{0,3}:\s{0,3}hidden|(?:font-size|opacity|max-height|height|width)\s{0,3}:\s{0,3}0(?:\.0{1,5})?(?:px|em|rem|pt|%)?\s{0,3}(?:!important\s{0,3})?[;"'])/;
 const PRELOAD = /!`[^`\n]{1,2000}`/;
+/** Fenced blocks that hold data or output, not commands or code (T-E15). */
+const DATA_FENCES: ReadonlySet<string> = new Set([
+  'text', 'txt', 'plain', 'plaintext', 'output', 'log', 'json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'xml', 'csv', 'md',
+  'markdown', 'diff', 'html', 'css', 'mermaid',
+]);
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 
 /** Non-collapsing whitespace: still takes space after markdown rendering. */
@@ -88,13 +95,19 @@ export function scanMarkdown(text: string): MarkdownScan {
 
   // Pass 1: lines. Tracks code fences; collects the prose ranges for the comment pass.
   const prose: [number, number][] = [];
+  const code: string[] = new Array<string>(lines.lineOf(bodyStart) - 1).fill('');
   let fence: string | undefined;
+  let dataFence = false;
   for (let start = bodyStart; start <= text.length; ) {
     let end = text.indexOf('\n', start);
     if (end === -1) end = text.length;
     const line = text.slice(start, end).replace(/\r$/, '');
     const marker = FENCE.exec(line)?.[1];
-    if (fence === undefined && marker !== undefined) fence = marker;
+    code.push(fence !== undefined && !dataFence && marker === undefined ? line : '');
+    if (fence === undefined && marker !== undefined) {
+      fence = marker;
+      dataFence = DATA_FENCES.has(line.trim().slice(marker.length).trim().split(' ')[0]?.toLowerCase() ?? '');
+    }
     else if (fence !== undefined && marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
     else {
       const inCode = fence !== undefined;
@@ -124,7 +137,7 @@ export function scanMarkdown(text: string): MarkdownScan {
     }
   }
 
-  const result: { hits: Hit[]; frontmatter?: Frontmatter } = { hits: [...first.values()] };
+  const result: { hits: Hit[]; frontmatter?: Frontmatter; code: string } = { hits: [...first.values()], code: code.join('\n') };
   if (frontmatter !== undefined) result.frontmatter = frontmatter;
   return result;
 }

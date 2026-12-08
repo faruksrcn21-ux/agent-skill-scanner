@@ -1,7 +1,7 @@
 // T-A5 / T-B6: JS analysis runs in an isolated worker; its replies are checked, failures are INCOMPLETE.
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveLimits, type Limits } from '../../src/core/limits/index.ts';
-import { CodeAnalyzer, jsFlavor, toHits } from '../../src/rules/code/index.ts';
+import { CodeAnalyzer, jsFlavor, toCaps, toHits } from '../../src/rules/code/index.ts';
 
 const open: CodeAnalyzer[] = [];
 const analyzer = (overrides: Partial<Limits> = {}): CodeAnalyzer => {
@@ -22,11 +22,12 @@ describe('CodeAnalyzer', () => {
     expect(await analyzer().analyze('const a = 1;\neval(x)', 'a.js', 'js')).toEqual({
       ok: true,
       hits: [{ issue: 'js.eval-dynamic', line: 2, excerpt: 'eval(x)' }],
+      caps: [],
     });
   }, 30_000);
 
   it('picks the syntax flavor from the extension', async () => {
-    expect(await analyzer().analyze('const f = <T,>(a: T): T => a;', 'a.ts', 'js')).toEqual({ ok: true, hits: [] });
+    expect(await analyzer().analyze('const f = <T,>(a: T): T => a;', 'a.ts', 'js')).toEqual({ ok: true, hits: [], caps: [] });
     expect(jsFlavor('a/b.tsx')).toBe('tsx');
     expect(jsFlavor('a.MTS')).toBe('ts');
     expect(jsFlavor('bin/tool')).toBe('js');
@@ -47,6 +48,7 @@ describe('CodeAnalyzer', () => {
     expect(await a.analyze('import os\n\nexec(code)\n', 'tool.py', 'python')).toEqual({
       ok: true,
       hits: [{ issue: 'py.eval-dynamic', line: 3, excerpt: 'exec(code)' }],
+      caps: [],
     });
     expect(await a.analyze('eval(x)', 'a.js', 'js')).toMatchObject({ ok: true, hits: [{ issue: 'js.eval-dynamic' }] });
   }, 30_000);
@@ -59,7 +61,7 @@ describe('CodeAnalyzer', () => {
   it('finishes a Python file at the size limit within the default time budget (T-B6)', async () => {
     const unit = 'def f(a, b=2):\n    o = {"k": a + "x", "v": [x * 2 for x in (b, 2, 3)]}\n    return "-".join(o["k"].split(","))\n';
     const big = unit.repeat(Math.floor(5 * 1024 * 1024 / unit.length));
-    expect(await analyzer().analyze(big, 'big.py', 'python')).toEqual({ ok: true, hits: [] });
+    expect(await analyzer().analyze(big, 'big.py', 'python')).toEqual({ ok: true, hits: [], caps: [] });
   }, 60_000);
 
   it('refuses files above the size limit (T-B1)', async () => {
@@ -90,4 +92,34 @@ describe('toHits: replies are checked', () => {
   ])('rejects %s', (_, value) => {
     expect(toHits(value as never)).toBeUndefined();
   });
+});
+
+describe('toCaps: capability evidence in replies is checked (T-E15)', () => {
+  it('accepts one evidence per known capability', () => {
+    expect(toCaps({ caps: [['network', 2, 'fetch(u)'], ['secrets', 0, '']] })).toEqual([
+      { cap: 'network', line: 2, excerpt: 'fetch(u)' },
+      { cap: 'secrets' },
+    ]);
+    expect(toCaps({ hits: [], caps: [] })).toEqual([]);
+  });
+
+  it.each([
+    ['unknown capability', { caps: [['telepathy', 1, '']] }],
+    ['inherited key', { caps: [['toString', 1, '']] }],
+    ['duplicate capability', { caps: [['exec', 1, ''], ['exec', 2, '']] }],
+    ['negative line', { caps: [['exec', -1, '']] }],
+    ['fractional line', { caps: [['exec', 1.5, '']] }],
+    ['long excerpt', { caps: [['exec', 1, 'x'.repeat(161)]] }],
+    ['wrong arity', { caps: [['exec', 1]] }],
+    ['too many', { caps: Array.from({ length: 5 }, () => ['exec', 1, '']) }],
+    ['no caps key', { hits: [] }],
+    ['null', null],
+  ])('rejects %s', (_, value) => {
+    expect(toCaps(value as never)).toBeUndefined();
+  });
+
+  it('returns capabilities from the worker', async () => {
+    const out = await analyzer().analyze("const r = await fetch('https://example.invalid/x');\n", 'a.mjs', 'js');
+    expect(out).toMatchObject({ ok: true, caps: [{ cap: 'network', line: 1 }] });
+  }, 30_000);
 });

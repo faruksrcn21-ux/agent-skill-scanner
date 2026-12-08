@@ -2,8 +2,11 @@
 // fails, or a time budget that runs out, makes the layer INCOMPLETE (T-G6, T-B6): never NO FINDINGS.
 import type { ExtractedFile } from '../core/extract/index.ts';
 import { type Deadline, DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
-import { type ParseOutcome, type Parser, parseFailureFinding } from '../core/parse/index.ts';
+import { type ParseOutcome, type Parser, parseFailureFinding, type SafeData } from '../core/parse/index.ts';
 import type { LayerOutput } from '../core/verdict/index.ts';
+import { type CapEvidence, shellCapabilities } from './claims/capability.ts';
+import { type ManifestClaim, manifestClaim } from './claims/claims.ts';
+import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
 import { CodeAnalyzer, type CodeLanguage } from './code/index.ts';
 import { notebookParts } from './notebook.ts';
@@ -25,6 +28,17 @@ interface Context {
   readonly parser: Parser;
   /** Started on the first code file, closed at the end. */
   readonly code: () => CodeAnalyzer;
+  /** Claims and capabilities, compared after the last file (T-E15). */
+  readonly manifests: ManifestClaim[];
+  readonly evidence: PathEvidence[];
+}
+
+function addEvidence(ctx: Context, path: string, caps: readonly CapEvidence[], lines: boolean): void {
+  for (const c of caps) {
+    const e: { -readonly [K in keyof PathEvidence]: PathEvidence[K] } = { ...c, path };
+    if (!lines) delete e.line; // notebook cells: see withoutLines
+    ctx.evidence.push(e);
+  }
 }
 
 /** Line numbers inside extracted notebook cells do not match the file; only the excerpt is kept. */
@@ -32,8 +46,10 @@ const withoutLines = (hits: readonly Hit[]): Hit[] => hits.map((h) => (h.excerpt
 
 async function analyzeCode(ctx: Context, path: string, text: string, language: CodeLanguage, lines: boolean): Promise<void> {
   const result = await ctx.code().analyze(text, path, language);
-  if (result.ok) ctx.sink.addHits(lines ? result.hits : withoutLines(result.hits), path);
-  else ctx.sink.addFinding(parseFailureFinding(result.reason, path));
+  if (result.ok) {
+    ctx.sink.addHits(lines ? result.hits : withoutLines(result.hits), path);
+    addEvidence(ctx, path, result.caps, lines);
+  } else ctx.sink.addFinding(parseFailureFinding(result.reason, path));
 }
 
 async function analyzeNotebook(ctx: Context, path: string, text: string): Promise<void> {
@@ -48,6 +64,7 @@ async function analyzeNotebook(ctx: Context, path: string, text: string): Promis
   sink.addHits(withoutLines(scanInstructions(`${parts.text}\n\n${parts.python}`)), path);
   sink.addHits(withoutLines(scanMarkdown(parts.text).hits), path);
   sink.addHits(withoutLines(scanShell(`${parts.shell}\n${parts.text}\n${parts.python}`)), path);
+  addEvidence(ctx, path, shellCapabilities(parts.shell), false);
   if (parts.python.trim() !== '') await analyzeCode(ctx, path, parts.python, 'python', false);
 }
 
@@ -67,19 +84,28 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // T-E4: commands in any text file, not only scripts: agents run what they read in docs too.
   sink.addHits(scanShell(text), path);
 
-  const parsed = async (outcome: Promise<ParseOutcome>): Promise<void> => {
+  const parsed = async (outcome: Promise<ParseOutcome>): Promise<SafeData | undefined> => {
     const result = await outcome;
-    if (!result.ok) sink.addFinding(parseFailureFinding(result.reason, path));
+    if (result.ok) return result.value;
+    sink.addFinding(parseFailureFinding(result.reason, path));
+    return undefined;
+  };
+  // A manifest that does not parse still counts as one: it just claims nothing (T-E15).
+  const manifest = (value: SafeData | undefined): void => {
+    const claim = manifestClaim(path, value);
+    if (claim !== undefined) ctx.manifests.push(claim);
   };
   switch (kind) {
     case 'markdown': {
       const md = scanMarkdown(text);
       sink.addHits(md.hits, path);
-      if (md.frontmatter !== undefined) await parsed(parser.parseYaml(md.frontmatter.text));
+      const front = md.frontmatter === undefined ? undefined : await parsed(parser.parseYaml(md.frontmatter.text));
+      manifest(front);
+      addEvidence(ctx, path, shellCapabilities(md.code), true);
       break;
     }
     case 'json':
-      await parsed(parser.parseJson(text));
+      manifest(await parsed(parser.parseJson(text)));
       break;
     case 'yaml':
       await parsed(parser.parseYaml(text));
@@ -92,6 +118,8 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       await analyzeNotebook(ctx, path, text);
       break;
     case 'shell':
+      addEvidence(ctx, path, shellCapabilities(text), true);
+      break;
     case 'text':
       break;
   }
@@ -101,7 +129,7 @@ export async function analyzeFiles(files: readonly ExtractedFile[], parser: Pars
   const { limits = DEFAULT_LIMITS, deadline } = options;
   const sink = new RuleSink();
   let code: CodeAnalyzer | undefined;
-  const ctx: Context = { sink, parser, code: () => (code ??= new CodeAnalyzer(limits, deadline)) };
+  const ctx: Context = { sink, parser, code: () => (code ??= new CodeAnalyzer(limits, deadline)), manifests: [], evidence: [] };
   let complete = true;
   try {
     for (const file of files) {
@@ -116,6 +144,12 @@ export async function analyzeFiles(files: readonly ExtractedFile[], parser: Pars
         sink.add('rules.internal-error', file.path);
         complete = false;
       }
+    }
+    try {
+      for (const h of compareClaims(ctx.manifests, ctx.evidence)) sink.add(h.issue, h.path, h.line, h.excerpt);
+    } catch {
+      sink.add('rules.internal-error', ctx.manifests[0]?.path ?? '');
+      complete = false;
     }
   } finally {
     await code?.close();

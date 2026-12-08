@@ -2,14 +2,17 @@
 // stack and time limits. Runs only our own analysis code on the text it receives; every task gets a reply.
 import { parentPort } from 'node:worker_threads';
 import type { WorkerReply, WorkerTask } from '../../core/parse/index.ts';
-import type { Hit } from '../sink.ts';
-import { analyzeJs } from '../js/analyze.ts';
-import { analyzePythonWith } from '../python/analyze.ts';
+import type { CodeFacts } from './payload.ts';
+import { analyzeJsFacts } from '../js/analyze.ts';
+import { analyzePythonFacts } from '../python/analyze.ts';
 import { GrammarIntegrityError, pythonParser } from '../python/grammar.ts';
 
-const reply = (hits: readonly Hit[]): WorkerReply => ({
+const reply = ({ hits, caps }: CodeFacts): WorkerReply => ({
   ok: true,
-  value: { hits: hits.map((h) => [h.issue, h.line ?? 0, h.excerpt ?? '']) },
+  value: {
+    hits: hits.map((h) => [h.issue, h.line ?? 0, h.excerpt ?? '']),
+    caps: caps.map((c) => [c.cap, c.line ?? 0, c.excerpt ?? '']),
+  },
 });
 
 async function handle(task: WorkerTask): Promise<WorkerReply> {
@@ -17,7 +20,7 @@ async function handle(task: WorkerTask): Promise<WorkerReply> {
     case 'probe-env':
       return { ok: true, value: Object.keys(process.env).length };
     case 'js':
-      return reply(analyzeJs(task.text, task.flavor, task.maxAstDepth));
+      return reply(analyzeJsFacts(task.text, task.flavor, task.maxAstDepth));
     case 'python': {
       let parser;
       try {
@@ -25,7 +28,7 @@ async function handle(task: WorkerTask): Promise<WorkerReply> {
       } catch (e) {
         return { ok: false, reason: e instanceof GrammarIntegrityError ? 'integrity' : 'crash' };
       }
-      return reply(analyzePythonWith(parser, task.text, task.maxAstDepth));
+      return reply(analyzePythonFacts(parser, task.text, task.maxAstDepth));
     }
     default:
       return { ok: false, reason: 'crash' };

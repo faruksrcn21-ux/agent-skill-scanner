@@ -1,5 +1,6 @@
 // Shared by the JS and Python analyzers (T-E1): limits on constant folding, decoding of encoded
 // literals, and the test for whether decoded text is a payload (commands, code or URLs).
+import { CAP_EXCERPT, type CapEvidence, type Capability, pathCapabilities } from '../claims/capability.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 
@@ -9,6 +10,8 @@ export const MAX_STRING = 100_000;
 export const MAX_FOLD_DEPTH = 100;
 /** Total characters of decoded text checked per file; past it, decoding is reported as undecodable. */
 export const PAYLOAD_BUDGET = 5_000_000;
+/** Total characters of strings checked for credential and persistence paths per file (T-B5). */
+export const STRING_BUDGET = 20_000_000;
 /** String literals at least this long are tried as base64 / hex. */
 export const ENCODED_LITERAL_MIN = 32;
 
@@ -41,15 +44,23 @@ export function decodeLiteral(s: string): string | undefined {
   return undefined;
 }
 
+export interface CodeFacts {
+  readonly hits: Hit[];
+  /** What the code can do, for the claim comparison (T-E15). */
+  readonly caps: CapEvidence[];
+}
+
 export interface PayloadIssues {
   readonly hidden: RuleIssue;
   readonly undecodable: RuleIssue;
 }
 
-/** One hit per issue (the first), plus the decoded-payload budget of one file. */
+/** One hit per issue and one evidence per capability (the first), plus the decoded-payload budget of one file. */
 export class HitCollector {
   private readonly hits = new Map<RuleIssue, Hit>();
+  private readonly caps = new Map<Capability, CapEvidence>();
   private budget = PAYLOAD_BUDGET;
+  private stringBudget = STRING_BUDGET;
   private readonly issues: PayloadIssues;
 
   constructor(issues: PayloadIssues) {
@@ -77,6 +88,33 @@ export class HitCollector {
     }
     this.budget -= value.length;
     if (looksLikePayload(value)) this.add(this.issues.hidden, line, value);
+    this.strings(value, line);
+  }
+
+  /** Records what the code can do (T-E15): the first evidence of each capability. */
+  capability(cap: Capability, line?: number, excerpt?: string): void {
+    if (this.caps.has(cap)) return;
+    const e: { -readonly [K in keyof CapEvidence]: CapEvidence[K] } = { cap };
+    if (line !== undefined && line > 0) e.line = line;
+    const quote = excerpt?.slice(0, CAP_EXCERPT);
+    if (quote !== undefined && quote !== '') e.excerpt = quote;
+    this.caps.set(cap, e);
+  }
+
+  /** A string value fixed in code (or decoded from it) that names a credential store or a persistence point. */
+  strings(value: string, line?: number): void {
+    if (value === '' || (this.caps.has('secrets') && this.caps.has('persistence'))) return;
+    if (this.stringBudget <= 0) {
+      // Past the budget the rest of the strings are not checked: reported, never silently skipped.
+      this.add(this.issues.undecodable, line);
+      return;
+    }
+    this.stringBudget -= value.length;
+    for (const cap of pathCapabilities(value)) this.capability(cap, line, value);
+  }
+
+  capabilities(): CapEvidence[] {
+    return [...this.caps.values()];
   }
 
   /** Tries a long literal as base64 / hex and checks the result. */

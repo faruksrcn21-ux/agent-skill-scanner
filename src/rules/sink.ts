@@ -60,6 +60,16 @@ export const RULE_ISSUES = {
   'py.parse-error': ['T-G6', 'incomplete', 'Python could not be parsed completely (syntax errors or Python 2); analysis is incomplete.'],
   'py.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
 
+  // Claim vs behavior: what the code does compared with what the manifests say (T-E15).
+  'claims.undeclared-network': ['T-E15', 'review', 'Code reaches the network, but the package description does not say so.'],
+  'claims.undeclared-exec': ['T-E15', 'review', 'Code runs other programs or shell commands, but the package description does not say so.'],
+  'claims.undeclared-secrets': ['T-E15', 'block', 'Code reads credential stores or dumps all environment variables, and the package description does not mention credentials.'],
+  'claims.secrets-access': ['T-E15', 'review', 'Code reads credential stores or dumps all environment variables; the package description mentions credentials.'],
+  'claims.secrets-and-undeclared-network': ['T-E15', 'block', 'Code reads credentials and reaches the network, but the package description does not mention network access (possible exfiltration).'],
+  'claims.undeclared-persistence': ['T-E15', 'block', 'Code sets up persistence (startup items, scheduled tasks, shell profiles, SSH keys, git hooks or agent settings), and the package description does not say so.'],
+  'claims.persistence': ['T-E15', 'review', 'Code sets up persistence (startup items, scheduled tasks, shell profiles, SSH keys, git hooks or agent settings); the package description mentions it.'],
+  'claims.no-description': ['T-E15', 'review', 'Package manifest has no description, but its code reaches the network, runs commands, reads credentials or sets up persistence.'],
+
   // Orchestration.
   'rules.budget-exhausted': ['T-B6', 'incomplete', 'The scan time budget ran out; remaining files were not analyzed.'],
   'rules.internal-error': ['T-G6', 'incomplete', 'A detection rule failed with an internal error; analysis is incomplete.'],

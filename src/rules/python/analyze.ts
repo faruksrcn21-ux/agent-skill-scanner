@@ -4,7 +4,8 @@
 // sensitive names, hidden payloads and network + execution combinations. Nothing is ever executed.
 import { gunzipSync, inflateSync } from 'node:zlib';
 import type { Parser } from 'web-tree-sitter';
-import { BASE64, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
+import { type CapEvidence, type Capability, shellCapabilities } from '../claims/capability.ts';
+import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 import { pythonParser } from './grammar.ts';
@@ -14,6 +15,9 @@ const field = (n: PyNode | undefined, name: string): PyNode | undefined => n?.ch
 const fields = (n: PyNode | undefined, name: string): PyNode[] => n?.children.filter((c) => c.field === name) ?? [];
 const positional = (args: PyNode | undefined): PyNode[] =>
   args?.children.filter((c) => c.type !== 'keyword_argument' && c.type !== 'comment') ?? [];
+/** Positional arguments and keyword values. */
+const argValues = (args: PyNode | undefined): PyNode[] =>
+  args?.children.flatMap((c) => (c.type === 'keyword_argument' ? (field(c, 'value') ?? []) : c.type === 'comment' ? [] : [c])) ?? [];
 const keyword = (args: PyNode | undefined, name: string): PyNode | undefined =>
   field(args?.children.find((c) => c.type === 'keyword_argument' && field(c, 'name')?.text === name), 'value');
 const dotted = (n: PyNode | undefined): string =>
@@ -37,8 +41,23 @@ const DESERIALIZERS: ReadonlySet<string> = new Set([
 ]);
 const NET_MODULES: ReadonlySet<string> = new Set([
   'urllib', 'urllib2', 'urllib3', 'requests', 'httpx', 'aiohttp', 'http', 'httplib', 'socket', 'ftplib', 'telnetlib',
-  'smtplib', 'websocket', 'websockets', 'paramiko', 'pycurl',
+  'smtplib', 'websocket', 'websockets', 'paramiko', 'pycurl', 'dns',
 ]);
+/** Modules whose only job is running programs (T-E15). */
+const EXEC_MODULES: ReadonlySet<string> = new Set(['sh', 'plumbum', 'pexpect', 'ptyprocess']);
+/**
+ * Calls that serialize or print what they get. With the whole environment as an argument they dump every
+ * variable, tokens included (T-E15). Calls into network modules count too.
+ */
+const ENV_DUMPS: ReadonlySet<string> = new Set(['json.dumps', 'json.dump', 'str', 'repr', 'print', 'pickle.dumps', 'yaml.dump', 'yaml.safe_dump']);
+/** Network calls outside the network modules (T-E15). */
+const NET_CALLS: ReadonlySet<string> = new Set(['asyncio.open_connection', 'asyncio.start_server', 'asyncio.open_unix_connection']);
+const PATH_JOINS: ReadonlySet<string> = new Set([
+  'os.path.join', 'posixpath.join', 'ntpath.join', 'pathlib.Path', 'pathlib.PurePath', 'pathlib.PosixPath', 'pathlib.WindowsPath',
+  'pathlib.PurePosixPath', 'pathlib.PureWindowsPath',
+]);
+/** Joined path pieces are cut here; longer text is not a path. */
+const PARTIAL_MAX = 4000;
 const SENSITIVE_MODULES: ReadonlySet<string> = new Set([
   'os', 'subprocess', 'sys', 'builtins', 'importlib', 'ctypes', 'pty', 'socket', 'marshal', 'pickle', 'shutil', 'runpy', 'code',
 ]);
@@ -253,6 +272,9 @@ class Analysis {
   private readonly source: string;
   private network = false;
   private write = false;
+  /** Operands of a '+' or '/': only the whole expression is checked as a path. */
+  private readonly pathOperands = new Set<PyNode>();
+  private readonly partials = new Map<PyNode, string>();
   private dynamicExec: PyNode | undefined;
   private chmodExec: PyNode | undefined;
 
@@ -270,6 +292,66 @@ class Analysis {
     return this.out.result();
   }
 
+  capabilities(): CapEvidence[] {
+    return this.out.capabilities();
+  }
+
+  /** Evidence of a capability at a node (T-E15). */
+  private cap(cap: Capability, n: PyNode): void {
+    this.out.capability(cap, n.line, this.source.slice(n.start, Math.min(n.end, n.start + 160)));
+  }
+
+  /** `os.environ` or `dict(os.environ)`. */
+  /** `os.environ` or a copy of it: dict(os.environ), os.environ.copy(), {**os.environ}, a name bound to one. */
+  private isEnviron(n: PyNode | undefined, d = 0): boolean {
+    if (n === undefined || d > 10) return false;
+    const ref = this.resolve(n);
+    if (ref !== undefined && qualified(ref) === 'os.environ') return true;
+    switch (n.type) {
+      case 'identifier':
+        return this.isEnviron(this.scope.constInit(n.text ?? ''), d + 1);
+      case 'parenthesized_expression':
+        return this.isEnviron(n.children[0], d + 1);
+      case 'dictionary':
+        return n.children.some((c) => c.type === 'dictionary_splat' && this.isEnviron(c.children[0], d + 1));
+      case 'call': {
+        const fn = field(n, 'function');
+        if (fn?.type === 'identifier' && fn.text === 'dict') return this.isEnviron(positional(field(n, 'arguments'))[0], d + 1);
+        return fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'copy' && this.isEnviron(field(fn, 'object'), d + 1);
+      }
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * The string an expression builds, with the parts that cannot be known left out:
+   * `Path.home() / '.ssh' / 'id_rsa'` gives "/.ssh/id_rsa", `os.path.join(home, '.aws')` gives "//.aws".
+   */
+  private partial(n: PyNode | undefined, d = 0): string {
+    if (n === undefined || d > MAX_FOLD_DEPTH) return '';
+    const known = this.partials.get(n);
+    if (known !== undefined) return known;
+    this.partials.set(n, '');
+    let out = '';
+    const c = this.value(n);
+    if (typeof c?.v === 'string') out = c.v;
+    else if (n.type === 'binary_operator' && (n.op === '+' || n.op === '/')) {
+      out = this.partial(field(n, 'left'), d + 1) + (n.op === '/' ? '/' : '') + this.partial(field(n, 'right'), d + 1);
+    } else if (n.type === 'parenthesized_expression') out = this.partial(n.children[0], d + 1);
+    else if (n.type === 'identifier') out = this.partial(this.scope.constInit(n.text ?? ''), d + 1);
+    else if (n.type === 'call') {
+      const fn = field(n, 'function');
+      const pieces = positional(field(n, 'arguments')).map((a) => this.partial(a, d + 1));
+      const ref = this.resolve(fn);
+      if (ref !== undefined && PATH_JOINS.has(qualified(ref))) out = `/${pieces.join('/')}`;
+      else if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') out = `${this.partial(field(fn, 'object'), d + 1)}/${pieces.join('/')}`;
+    }
+    if (out.length > PARTIAL_MAX) out = out.slice(0, PARTIAL_MAX);
+    this.partials.set(n, out);
+    return out;
+  }
+
   run(nodes: readonly PyNode[]): void {
     for (const n of nodes) this.collect(n);
     for (const n of nodes) this.inspect(n);
@@ -281,6 +363,11 @@ class Analysis {
   // Pass 1: bindings and imports.
   private collect(n: PyNode): void {
     switch (n.type) {
+      case 'binary_operator':
+        if (n.op === '+' || n.op === '/') {
+          for (const side of [field(n, 'left'), field(n, 'right')]) if (side !== undefined) this.pathOperands.add(side);
+        }
+        break;
       case 'assignment': {
         const left = field(n, 'left');
         if (left?.type === 'identifier') this.scope.declare(left.text ?? '', field(n, 'right'));
@@ -323,13 +410,13 @@ class Analysis {
             const module = dotted(item);
             this.bindModule(module.split('.')[0], { module: moduleBase(module), member: '' });
           }
-          this.capability(dotted(item.type === 'aliased_import' ? field(item, 'name') : item));
+          this.capability(dotted(item.type === 'aliased_import' ? field(item, 'name') : item), n);
         }
         break;
       case 'import_from_statement': {
         const from = field(n, 'module_name');
         const module = from?.type === 'dotted_name' ? dotted(from) : '.';
-        this.capability(module);
+        this.capability(module, n);
         for (const item of fields(n, 'name')) {
           const member = dotted(item.type === 'aliased_import' ? field(item, 'name') : item);
           const local = item.type === 'aliased_import' ? field(item, 'alias')?.text : member;
@@ -348,8 +435,13 @@ class Analysis {
     this.scope.declare(local);
   }
 
-  private capability(module: string): void {
-    if (NET_MODULES.has(moduleBase(module))) this.network = true;
+  private capability(module: string, n: PyNode): void {
+    const base = moduleBase(module);
+    if (NET_MODULES.has(base)) {
+      this.network = true;
+      this.cap('network', n);
+    }
+    if (EXEC_MODULES.has(base)) this.cap('exec', n);
   }
 
   // Pass 2: sinks, obfuscation and capabilities.
@@ -368,13 +460,18 @@ class Analysis {
         break;
       }
       case 'binary_operator':
+        // A path assembled from pieces, some unknown: Path.home() / '.ssh' / name (T-E15).
+        if ((n.op === '+' || n.op === '/') && !this.pathOperands.has(n)) this.out.strings(this.partial(n), n.line);
         // XOR decoding loops: chr(ord(c) ^ key). The result cannot be folded statically (T-E1).
         if (n.op === '^' && [field(n, 'left'), field(n, 'right')].some(isOrdCall)) this.hit('py.undecodable-obfuscation', n);
         break;
       case 'string':
       case 'concatenated_string': {
         const v = this.value(n);
-        if (typeof v?.v === 'string') this.out.encodedLiteral(v.v, n.line);
+        if (typeof v?.v === 'string') {
+          this.out.encodedLiteral(v.v, n.line);
+          this.out.strings(v.v, n.line);
+        }
         break;
       }
       default:
@@ -396,9 +493,18 @@ class Analysis {
       else if (COMMAND_SINKS.has(name)) this.commandSink(n, pos[0] ?? keyword(args, 'args'));
       else if (DESERIALIZERS.has(name) && this.value(pos[0]) === undefined) this.dynamicExec ??= n;
       else if (name === 'open' && /[wax]/.test(asString(this.value(pos[1] ?? keyword(args, 'mode'))) ?? '')) this.write = true;
-      else if (name === 'urllib.request.urlretrieve' || name === 'urllib.urlretrieve') this.write = this.network = true;
-      else if (ref.kind === 'module') this.capability(ref.module);
+      else if (name === 'urllib.request.urlretrieve' || name === 'urllib.urlretrieve') {
+        this.write = this.network = true;
+        this.cap('network', n);
+      } else if (NET_CALLS.has(name)) {
+        this.network = true;
+        this.cap('network', n);
+      } else if (ref.kind === 'module') this.capability(ref.module, n);
+      if (PATH_JOINS.has(name)) this.out.strings(this.partial(n), n.line);
+      const sendsEnv = ENV_DUMPS.has(name) || (ref.kind === 'module' && NET_MODULES.has(moduleBase(ref.module)));
+      if (sendsEnv && argValues(args).some((a) => this.isEnviron(a))) this.cap('secrets', n);
     }
+    if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.out.strings(this.partial(n), n.line);
     const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
     if (method === 'write_bytes' || method === 'write_text') this.write = true;
     if (method === 'chmod' || method === 'fchmod' || method === 'lchmod') this.chmodSink(n, pos.at(-1) ?? keyword(args, 'mode'));
@@ -431,7 +537,7 @@ class Analysis {
     if (arg === undefined) return;
     const c = this.value(arg);
     if (typeof c?.v === 'string') {
-      this.capability(c.v);
+      this.capability(c.v, n);
       if (c.folded && SENSITIVE_MODULES.has(moduleBase(c.v))) this.hit('py.obfuscated-name', n);
       return;
     }
@@ -452,9 +558,12 @@ class Analysis {
 
   /** os.system / subprocess: a command assembled from pieces is checked with the shell rules (T-E1, T-E4). */
   private commandSink(n: PyNode, arg: PyNode | undefined): void {
+    this.cap('exec', n);
     const c = this.value(arg);
-    if (c === undefined || !c.folded) return;
+    if (c === undefined) return;
     const command = isScalar(c.v) ? String(c.v) : c.v.join(' ');
+    for (const e of shellCapabilities(command)) this.out.capability(e.cap, n.line, command);
+    if (!c.folded) return;
     for (const h of scanShell(command)) this.hit(h.issue, n, command);
     if (c.decoded) this.out.payload(command, n.line);
   }
@@ -753,8 +862,12 @@ const isOrdCall = (n: PyNode | undefined): boolean => n?.type === 'call' && fiel
 
 /** Analyzes one file with a loaded parser. Never executes it. */
 export function analyzePythonWith(parser: Parser, source: string, maxAstDepth: number): Hit[] {
+  return analyzePythonFacts(parser, source, maxAstDepth).hits;
+}
+
+export function analyzePythonFacts(parser: Parser, source: string, maxAstDepth: number): CodeFacts {
   const tree = parser.parse(source);
-  if (tree === null) return [{ issue: 'py.parse-error' }];
+  if (tree === null) return { hits: [{ issue: 'py.parse-error' }], caps: [] };
   try {
     const built = buildTree(tree, source, maxAstDepth);
     const analysis = new Analysis(source);
@@ -766,7 +879,7 @@ export function analyzePythonWith(parser: Parser, source: string, maxAstDepth: n
       if (!(e instanceof RangeError)) throw e;
       analysis.hit('py.too-deep', undefined, '');
     }
-    return analysis.result();
+    return { hits: analysis.result(), caps: analysis.capabilities() };
   } finally {
     tree.delete();
   }

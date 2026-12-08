@@ -6,7 +6,8 @@
 // number operations on literal data.
 import { parse } from '@babel/parser';
 import type { JsFlavor } from '../../core/parse/index.ts';
-import { BASE64, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
+import { type CapEvidence, type Capability, shellCapabilities } from '../claims/capability.ts';
+import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 
@@ -54,12 +55,28 @@ const SKIP_KEYS: ReadonlySet<string> = new Set([
 const GLOBAL_OBJECTS: ReadonlySet<string> = new Set(['globalThis', 'global', 'window', 'self']);
 const TIMERS: ReadonlySet<string> = new Set(['setTimeout', 'setInterval', 'setImmediate']);
 const REQUIRES: ReadonlySet<string> = new Set(['require', 'module.require', 'process.mainModule.require', 'require.main.require']);
-const NET_GLOBALS: ReadonlySet<string> = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource']);
+const NET_GLOBALS: ReadonlySet<string> = new Set([
+  'fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'Deno.connect', 'Deno.connectTls', 'Deno.listen', 'Bun.connect', 'Bun.listen',
+]);
 const NET_MODULES: ReadonlySet<string> = new Set([
-  'http', 'https', 'http2', 'net', 'tls', 'dgram', 'undici', 'axios', 'node-fetch', 'cross-fetch', 'got', 'request', 'ws',
+  'http', 'https', 'http2', 'net', 'tls', 'dgram', 'dns', 'undici', 'axios', 'node-fetch', 'cross-fetch', 'got', 'request', 'ws',
 ]);
 const VM_EVAL: ReadonlySet<string> = new Set(['runInNewContext', 'runInThisContext', 'runInContext', 'compileFunction', 'Script']);
 const CP_EXEC: ReadonlySet<string> = new Set(['exec', 'execSync', 'spawn', 'spawnSync', 'execFile', 'execFileSync', 'fork']);
+/** Modules whose only job is running programs (T-E15). */
+const EXEC_MODULES: ReadonlySet<string> = new Set(['execa', 'shelljs', 'cross-spawn', 'zx', 'node-pty']);
+/** Runtimes' own process APIs (T-E15). */
+const GLOBAL_EXEC: ReadonlySet<string> = new Set(['Bun.spawn', 'Bun.spawnSync', 'Deno.run', 'Deno.Command']);
+/**
+ * Calls that serialize, print or send what they get. With the whole environment as an argument they dump
+ * every variable, tokens included (T-E15). Network calls count too (see isNetworkCall).
+ */
+const ENV_SINKS: ReadonlySet<string> = new Set([
+  'JSON.stringify', 'Object.entries', 'Object.values', 'URLSearchParams', 'String', 'Buffer.from', 'console.log', 'console.error',
+]);
+const PATH_JOINS: ReadonlySet<string> = new Set(['join', 'resolve', 'posix.join', 'posix.resolve', 'win32.join', 'win32.resolve']);
+/** Joined path pieces are cut here; longer text is not a path. */
+const PARTIAL_MAX = 4000;
 const FS_WRITE: ReadonlySet<string> = new Set([
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'createWriteStream', 'copyFile', 'copyFileSync',
 ]);
@@ -478,6 +495,8 @@ class Analysis {
   private readonly out = new HitCollector({ hidden: 'js.hidden-payload', undecodable: 'js.undecodable-obfuscation' });
   private readonly source: string;
   private network = false;
+  private readonly plusOperands = new Set<AstNode>();
+  private readonly partials = new Map<AstNode, string>();
   private write = false;
   private dynamicExec: AstNode | undefined;
   private chmodExec: AstNode | undefined;
@@ -496,6 +515,16 @@ class Analysis {
     return this.out.result();
   }
 
+  capabilities(): CapEvidence[] {
+    return this.out.capabilities();
+  }
+
+  /** Evidence of a capability at a node (T-E15). */
+  private cap(cap: Capability, node: AstNode): void {
+    const start = node.start ?? 0;
+    this.out.capability(cap, node.loc?.start.line, this.source.slice(start, Math.min(node.end ?? start, start + 160)));
+  }
+
   run(nodes: readonly AstNode[]): void {
     for (const n of nodes) this.collect(n);
     for (const n of nodes) this.inspect(n);
@@ -509,6 +538,14 @@ class Analysis {
   // Pass 1: declarations, assignments and imports.
   private collect(n: AstNode): void {
     switch (n.type) {
+      case 'BinaryExpression':
+        if (text(n, 'operator') === '+') {
+          for (const side of [child(n, 'left'), child(n, 'right')]) if (side !== undefined) this.plusOperands.add(side);
+        }
+        break;
+      case 'TemplateLiteral':
+        for (const e of children(n, 'expressions')) if (e !== undefined) this.plusOperands.add(e);
+        break;
       case 'VariableDeclarator': {
         const id = child(n, 'id');
         if (id?.type === 'Identifier') this.scope.declare(text(id, 'name') ?? '', child(n, 'init'));
@@ -575,7 +612,7 @@ class Analysis {
         this.onModuleLoad(n, child(n, 'source'));
         break;
       case 'ImportDeclaration':
-        this.capability(text(child(n, 'source'), 'value') ?? '');
+        this.capability(text(child(n, 'source'), 'value') ?? '', n);
         break;
       case 'VariableDeclarator':
         this.onDestructure(n);
@@ -587,14 +624,21 @@ class Analysis {
           if (ref?.obfuscated === true && isSensitive(ref)) this.hit('js.obfuscated-name', n);
         }
         break;
+      case 'TemplateLiteral':
+        if (!this.plusOperands.has(n)) this.out.strings(this.partial(n), n.loc?.start.line);
+        break;
       case 'BinaryExpression':
+        // A path assembled from pieces, some unknown: home + '/.aws/' + name (T-E15).
+        if (text(n, 'operator') === '+' && !this.plusOperands.has(n)) this.out.strings(this.partial(n), n.loc?.start.line);
         // XOR decoding loops: s.charCodeAt(i) ^ key. The result cannot be folded statically (T-E1).
         if (text(n, 'operator') === '^' && [child(n, 'left'), child(n, 'right')].some(isCharCodeAt)) {
           this.hit('js.undecodable-obfuscation', n);
         }
         break;
       case 'StringLiteral': {
-        this.out.encodedLiteral(text(n, 'value') ?? '', n.loc?.start.line);
+        const value = text(n, 'value') ?? '';
+        this.out.encodedLiteral(value, n.loc?.start.line);
+        this.out.strings(value, n.loc?.start.line);
         break;
       }
       default:
@@ -684,6 +728,7 @@ class Analysis {
       if (ref.obfuscated && isSensitive(ref)) this.hit('js.obfuscated-name', n);
       if (ref.kind === 'global') this.onGlobalCall(n, ref.name, args, isNew);
       else this.onModuleCall(n, moduleBase(ref.module), ref.member, args, isNew);
+      if (args.some((a) => this.isWholeEnv(a)) && ((ref.kind === 'global' && ENV_SINKS.has(ref.name)) || isNetworkCall(ref))) this.cap('secrets', n);
     }
 
     // T-E2: a computed call on the global object or a sensitive module whose name cannot be resolved.
@@ -709,11 +754,16 @@ class Analysis {
     else if (name === 'Function') this.evalSink(n, args);
     else if (TIMERS.has(name)) this.timerSink(n, args[0]);
     else if (REQUIRES.has(name) && !isNew) this.onModuleLoad(n, args[0]);
-    else if (NET_GLOBALS.has(name)) this.network = true;
+    else if (NET_GLOBALS.has(name)) {
+      this.network = true;
+      this.cap('network', n);
+    } else if (GLOBAL_EXEC.has(name)) this.cap('exec', n);
+    else if (name === 'Deno.env.toObject') this.cap('secrets', n);
   }
 
   private onModuleCall(n: AstNode, module: string, member: string, args: readonly (AstNode | undefined)[], isNew: boolean): void {
-    this.capability(module);
+    this.capability(module, n);
+    if (module === 'path' && PATH_JOINS.has(member)) this.out.strings(this.partial(n), n.loc?.start.line);
     if (module === 'vm' && VM_EVAL.has(member)) this.evalSink(n, args.slice(0, 1));
     else if (module === 'worker_threads' && member === 'Worker' && isNew && hasEvalOption(args[1])) this.evalSink(n, args.slice(0, 1));
     else if (module === 'child_process' && CP_EXEC.has(member)) this.commandSink(n, args[0]);
@@ -725,8 +775,13 @@ class Analysis {
     }
   }
 
-  private capability(module: string): void {
-    if (NET_MODULES.has(moduleBase(module))) this.network = true;
+  private capability(module: string, n: AstNode): void {
+    const base = moduleBase(module);
+    if (NET_MODULES.has(base)) {
+      this.network = true;
+      this.cap('network', n);
+    }
+    if (EXEC_MODULES.has(base)) this.cap('exec', n);
   }
 
   /** require(x) / import(x) (T-E2): a module name that is not fixed in the file. */
@@ -734,7 +789,7 @@ class Analysis {
     if (arg === undefined) return;
     const c = this.folder.value(arg);
     if (typeof c?.v === 'string') {
-      this.capability(c.v);
+      this.capability(c.v, n);
       if (c.folded && SENSITIVE_MODULES.has(moduleBase(c.v))) this.hit('js.obfuscated-name', n);
       return;
     }
@@ -768,16 +823,78 @@ class Analysis {
 
   /** child_process: a command assembled from pieces is checked with the shell rules (T-E1, T-E4). */
   private commandSink(n: AstNode, first: AstNode | undefined): void {
+    this.cap('exec', n);
     const c = this.folder.value(first);
+    if (typeof c?.v === 'string') for (const e of shellCapabilities(c.v)) this.out.capability(e.cap, n.loc?.start.line, c.v);
     if (typeof c?.v !== 'string' || !c.folded) return;
     for (const h of scanShell(c.v)) this.hit(h.issue, n, c.v);
     if (c.decoded) this.payload(c.v, n);
+  }
+
+  /**
+   * The string an expression builds, with the parts that cannot be known left out:
+   * `os.homedir() + '/.aws/' + f` gives "/.aws/", `path.join(home, '.ssh', 'id_rsa')` gives "//.ssh/id_rsa".
+   */
+  private partial(n: AstNode | undefined, d = 0): string {
+    if (n === undefined || d > MAX_FOLD_DEPTH) return '';
+    const known = this.partials.get(n);
+    if (known !== undefined) return known;
+    this.partials.set(n, '');
+    let out = '';
+    const c = this.folder.value(n);
+    if (typeof c?.v === 'string') out = c.v;
+    else if (n.type === 'BinaryExpression' && text(n, 'operator') === '+') out = this.partial(child(n, 'left'), d + 1) + this.partial(child(n, 'right'), d + 1);
+    else if (n.type === 'TemplateLiteral') {
+      const quasis = children(n, 'quasis');
+      const exprs = children(n, 'expressions');
+      for (let i = 0; i < quasis.length && out.length < PARTIAL_MAX; i++) {
+        const cooked = (quasis[i]?.['value'] as { cooked?: unknown } | undefined)?.cooked;
+        out += (typeof cooked === 'string' ? cooked : '') + this.partial(exprs[i], d + 1);
+      }
+    } else if (n.type === 'CallExpression') {
+      const ref = this.resolve(child(n, 'callee'));
+      if (ref?.kind === 'module' && moduleBase(ref.module) === 'path' && PATH_JOINS.has(ref.member)) {
+        out = `/${children(n, 'arguments').map((a) => this.partial(a, d + 1)).join('/')}`;
+      }
+    } else if (n.type === 'Identifier') out = this.partial(this.scope.constInit(text(n, 'name') ?? ''), d + 1);
+    if (out.length > PARTIAL_MAX) out = out.slice(0, PARTIAL_MAX);
+    this.partials.set(n, out);
+    return out;
+  }
+
+  /** The whole environment: process.env, a copy of it ({...process.env}, Object.assign), Deno.env.toObject(). */
+  private isWholeEnv(n: AstNode | undefined, d = 0): boolean {
+    if (n === undefined || d > 10) return false;
+    if (isProcessEnv(this.resolve(n))) return true;
+    switch (n.type) {
+      case 'Identifier':
+        return this.isWholeEnv(this.scope.constInit(text(n, 'name') ?? ''), d + 1);
+      case 'ObjectExpression':
+        // { ...process.env } or { data: process.env }. Child processes are not sinks, so their env option is not seen here.
+        return children(n, 'properties').some((p) =>
+          p?.type === 'SpreadElement'
+            ? this.isWholeEnv(child(p, 'argument'), d + 1)
+            : p?.type === 'ObjectProperty' && this.isWholeEnv(child(p, 'value'), d + 1),
+        );
+      case 'CallExpression': {
+        const ref = this.resolve(child(n, 'callee'));
+        if (ref?.kind !== 'global') return false;
+        if (ref.name === 'Deno.env.toObject') return true;
+        return ref.name === 'Object.assign' && children(n, 'arguments').some((a) => this.isWholeEnv(a, d + 1));
+      }
+      default:
+        return false;
+    }
   }
 
   private payload(value: string, n: AstNode): void {
     this.out.payload(value, n.loc?.start.line);
   }
 }
+
+const isProcessEnv = (ref: Ref | undefined): boolean => ref?.kind === 'global' && ref.name === 'process.env';
+
+const isNetworkCall = (ref: Ref): boolean => (ref.kind === 'global' ? NET_GLOBALS.has(ref.name) : NET_MODULES.has(moduleBase(ref.module)));
 
 const isCharCodeAt = (n: AstNode | undefined): boolean =>
   n?.type === 'CallExpression' && text(child(child(n, 'callee'), 'property'), 'name') === 'charCodeAt';
@@ -841,13 +958,17 @@ const errorLine = (e: unknown): number | undefined => {
 
 /** Analyzes one file. Never executes it; throws only on unexpected internal errors. */
 export function analyzeJs(source: string, flavor: JsFlavor, maxAstDepth: number): Hit[] {
+  return analyzeJsFacts(source, flavor, maxAstDepth).hits;
+}
+
+export function analyzeJsFacts(source: string, flavor: JsFlavor, maxAstDepth: number): CodeFacts {
   let ast: AstNode;
   try {
     ast = parse(source, { ...PARSE_OPTIONS, plugins: PLUGINS[flavor] }) as unknown as AstNode;
   } catch (e) {
     const line = errorLine(e);
     const issue: RuleIssue = e instanceof RangeError ? 'js.too-deep' : 'js.parse-error';
-    return [line === undefined ? { issue } : { issue, line }];
+    return { hits: [line === undefined ? { issue } : { issue, line }], caps: [] };
   }
   const analysis = new Analysis(source);
   // Recovered syntax errors: the tree may differ from what an engine runs, so the file is INCOMPLETE,
@@ -865,5 +986,5 @@ export function analyzeJs(source: string, flavor: JsFlavor, maxAstDepth: number)
     if (!(e instanceof RangeError)) throw e;
     analysis.hit('js.too-deep', undefined);
   }
-  return analysis.result();
+  return { hits: analysis.result(), caps: analysis.capabilities() };
 }

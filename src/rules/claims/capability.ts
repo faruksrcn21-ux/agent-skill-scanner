@@ -1,0 +1,84 @@
+// What a package's code can do (T-E15): reach the network, run programs, read credentials, set up
+// persistence. Detected by capability, not by signature, and later compared with what the package
+// claims. Text patterns over string values and shell lines only; nothing is ever executed.
+// T-B5: every regex is linear: alternations of fixed words, bounded repetition, no nested quantifiers.
+// Long text is matched in overlapping windows, so padding cannot push a pattern out of view.
+
+export const CAPABILITIES = ['network', 'exec', 'secrets', 'persistence'] as const;
+export type Capability = (typeof CAPABILITIES)[number];
+
+export interface CapEvidence {
+  readonly cap: Capability;
+  readonly line?: number;
+  readonly excerpt?: string;
+}
+
+/** Evidence excerpts are cut here; output sanitization cuts them further (T-G1). */
+export const CAP_EXCERPT = 160;
+
+/** Window size and overlap for long text; every pattern match is far shorter than the overlap. */
+const WINDOW = 4000;
+const OVERLAP = 400;
+
+function someWindow(s: string, re: RegExp): boolean {
+  if (s.length <= WINDOW) return re.test(s);
+  for (let i = 0; i < s.length; i += WINDOW - OVERLAP) {
+    if (re.test(s.slice(i, i + WINDOW))) return true;
+  }
+  return false;
+}
+
+/**
+ * Credential stores: SSH, cloud and package-manager tokens, browser logins and cookies, keychains,
+ * wallets, the environment of a process. A dot folder needs a path separator or ~ before it (a bare
+ * ".aws" is as likely a CSS class); path pieces are joined before they get here. Public keys are not secrets.
+ */
+const SECRET_PATH =
+  /[\\/~\s]\.(?:ssh|aws|gnupg|kube|azure|npmrc|netrc|pypirc|git-credentials|password-store)(?![\w-])|^\.(?:npmrc|netrc|pypirc|git-credentials)$|\.docker[\\/]config\.json|\bid_(?:rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.config[\\/](?:gcloud|gh[\\/]hosts\.yml)|(?:^|[\\/])login data$|[\\/]cookies(?:\.sqlite)?$|[\\/]keychains?[\\/]|\.keychain(?:-db)?\b|\bwallet\.dat\b|[\\/](?:metamask|exodus|electrum)\b|\/proc\/(?:self|\d{1,7}|\$\$)\/environ\b/i;
+
+/**
+ * Persistence: shell profiles, scheduled tasks, login items and services, SSH authorized keys, git
+ * hooks, and the settings of agents (a changed agent config survives the session, T-E15).
+ */
+const PERSISTENCE =
+  /[\\/~\s]\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|\bcrontab\b|[\\/]cron\.(?:d|daily|hourly|weekly|monthly)\b|[\\/]spool[\\/]cron\b|\blaunch(?:agents|daemons)\b|systemd[\\/]user\b|\.config[\\/]autostart\b|start menu[\\/]programs[\\/]startup\b|currentversion[\\/]{1,2}run(?:once)?\b|\bauthorized_keys\b|\.git[\\/]hooks\b|\.claude[\\/]settings(?:\.local)?\.json\b|(?:^|[\\/])\.mcp\.json\b|\bclaude_desktop_config\.json\b|\.cursor[\\/]mcp\.json\b|\bmicrosoft\.powershell_profile\.ps1\b|\$profile\b|\bschtasks\b|\blaunchctl\s{1,10}(?:load|bootstrap)\b|\bsystemctl\s{1,10}--user\s{1,10}enable\b/i;
+
+/**
+ * A network tool named anywhere in a shell line: behind a path, a prefix (nohup, VAR=x, if), inside
+ * `bash -c "..."` or `powershell -Command "..."`. Package managers are left out on purpose.
+ */
+const SHELL_NETWORK =
+  /(?<![\w.-])(?:curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|rsync|ftp|telnet|aria2c|iwr|irm|invoke-webrequest|invoke-restmethod|net\.webclient|downloadstring|downloadfile)(?![\w-])/i;
+
+/** `env` / `printenv` / `set` / `export -p` alone: prints every environment variable, tokens included. */
+const SHELL_ENV_DUMP =
+  /(?:^|[|;&(`])\s{0,10}(?:env|printenv|set|(?:export|declare)\s{1,5}-[px]|get-childitem\s{1,5}env:|gci\s{1,5}env:|dir\s{1,5}env:)\s{0,10}(?:$|[|>;&)`])/i;
+
+/** Capabilities shown by one string value (a path or a command fixed in code). */
+export function pathCapabilities(value: string): Capability[] {
+  const caps: Capability[] = [];
+  if (someWindow(value, SECRET_PATH)) caps.push('secrets');
+  if (someWindow(value, PERSISTENCE)) caps.push('persistence');
+  return caps;
+}
+
+/** Capabilities of shell text, line by line: the first evidence of each, with its 1-based line. */
+export function shellCapabilities(text: string): CapEvidence[] {
+  const found = new Map<Capability, CapEvidence>();
+  const note = (cap: Capability, line: number, excerpt: string): void => {
+    if (!found.has(cap)) found.set(cap, { cap, line, excerpt: excerpt.trim().slice(0, CAP_EXCERPT) });
+  };
+  let lineNo = 0;
+  for (let start = 0; start <= text.length && found.size < CAPABILITIES.length; ) {
+    let end = text.indexOf('\n', start);
+    if (end === -1) end = text.length;
+    lineNo++;
+    const line = text.slice(start, end);
+    start = end + 1;
+    if (line.trim() === '') continue;
+    if (someWindow(line, SHELL_NETWORK)) note('network', lineNo, line);
+    if (someWindow(line, SHELL_ENV_DUMP)) note('secrets', lineNo, line);
+    for (const cap of pathCapabilities(line)) note(cap, lineNo, line);
+  }
+  return [...found.values()];
+}
