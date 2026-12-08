@@ -9,8 +9,9 @@ Only the latest released version receives security fixes while the project is be
 
 ## Reporting a vulnerability
 
-Please report privately through GitHub: open the repository's **Security** tab and choose
-**Report a vulnerability**. Do not open a public issue for a vulnerability.
+Please report privately through GitHub:
+<https://github.com/faruksrcn21-ux/agent-skill-scanner/security/advisories/new>
+(the repository's **Security** tab, **Report a vulnerability**). Do not open a public issue for a vulnerability.
 
 Include:
 

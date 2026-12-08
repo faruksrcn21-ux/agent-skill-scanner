@@ -2,7 +2,25 @@
   "name": "agent-skill-scanner",
   "version": "0.0.0",
   "private": true,
-  "description": "Static pre-install scanner for AI agent skills and MCP servers.",
+  "description": "Static pre-install scanner for AI agent skills and MCP servers: compares what a package claims with what its code does.",
+  "keywords": [
+    "agent-skills",
+    "mcp",
+    "mcp-server",
+    "security",
+    "static-analysis",
+    "prompt-injection",
+    "supply-chain",
+    "scanner"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/faruksrcn21-ux/agent-skill-scanner.git"
+  },
+  "homepage": "https://github.com/faruksrcn21-ux/agent-skill-scanner#readme",
+  "bugs": {
+    "url": "https://github.com/faruksrcn21-ux/agent-skill-scanner/issues"
+  },
   "type": "module",
   "bin": {
     "agent-skill-scanner": "dist/cli/bin.js"
