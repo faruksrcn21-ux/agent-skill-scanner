@@ -1,11 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LIMITS, LimitsConfigError, resolveLimits } from '../../../src/core/limits/index.ts';
+import { Deadline, DEFAULT_LIMITS, LimitsConfigError, resolveLimits } from '../../../src/core/limits/index.ts';
+
+describe('Deadline (T-B6)', () => {
+  it('counts down and expires', () => {
+    let t = 1000;
+    const d = new Deadline(500, () => t);
+    expect(d.remainingMs()).toBe(500);
+    t = 1400;
+    expect(d.remainingMs()).toBe(100);
+    expect(d.expired).toBe(false);
+    t = 1600;
+    expect(d.remainingMs()).toBe(0);
+    expect(d.expired).toBe(true);
+  });
+
+  it('a zero budget is expired immediately', () => {
+    expect(new Deadline(0).expired).toBe(true);
+  });
+});
 
 describe('limits', () => {
   it('defaults match THREAT_MODEL.md (T-B1, T-B2, T-B3)', () => {
     expect(DEFAULT_LIMITS.maxFileBytes).toBe(5 * 1024 * 1024);
     expect(DEFAULT_LIMITS.maxFileCount).toBe(5000);
     expect(DEFAULT_LIMITS.maxCompressionRatio).toBe(100);
+    expect(DEFAULT_LIMITS.maxDataDepth).toBeGreaterThan(0);
+    expect(DEFAULT_LIMITS.parseTimeoutMs).toBeLessThan(DEFAULT_LIMITS.totalTimeoutMs);
     expect(Object.isFrozen(DEFAULT_LIMITS)).toBe(true);
   });
 

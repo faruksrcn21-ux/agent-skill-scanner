@@ -35,6 +35,9 @@ export default defineConfig(
         { selector: "CallExpression[callee.name='require']", message: T_A3 },
         { selector: 'TSExternalModuleReference', message: T_A3 },
         { selector: "CallExpression[callee.name='Function']", message: T_A3 },
+        // A worker must load one of our own files, never code from a string.
+        { selector: "NewExpression[callee.name='Worker'] Property[key.name='eval']", message: T_A3 },
+        { selector: 'Literal[value=/^\\s*data:/i]', message: T_A3 },
         {
           selector:
             "MemberExpression[object.name='process'][property.name=/^(binding|_linkedBinding|dlopen)$/]",

@@ -19,6 +19,8 @@ const FORBIDDEN: readonly { name: string; re: RegExp }[] = [
   { name: 'require', re: /\brequire\s*\(/ },
   { name: 'createRequire', re: /createRequire/ },
   { name: 'process.binding / dlopen', re: /process\s*\.\s*(?:binding|_linkedBinding|dlopen)\b/ },
+  { name: 'Worker eval option', re: /\beval\s*:/ },
+  { name: 'data: URL', re: /['"`]\s*data:/i },
 ];
 
 function findForbidden(source: string): string[] {
@@ -42,6 +44,8 @@ describe('T-A3 text guard', () => {
       'require(name);',
       "import { createRequire } from 'node:module';",
       'process.binding("fs");',
+      "new Worker(code, { eval: true });",
+      "new Worker(new URL('data:text/javascript,1'));",
     ];
     for (const s of samples) expect(findForbidden(s), s).not.toEqual([]);
   });
@@ -74,11 +78,24 @@ describe('T-A3 ESLint guard', () => {
     ["export const x = new Function('return 1');", 'no-new-func'],
     ['export const x = (s: string) => import(s);', 'no-restricted-syntax'],
     ['declare const require: (s: string) => unknown;\nexport const x = (s: string) => require(s);', 'no-restricted-syntax'],
+    [
+      "import { Worker } from 'node:worker_threads';\nexport const x = (s: string) => new Worker(s, { eval: true });",
+      'no-restricted-syntax',
+    ],
+    [
+      "import { Worker } from 'node:worker_threads';\nexport const x = new Worker(new URL('data:text/javascript,1'));",
+      'no-restricted-syntax',
+    ],
   ])('rejects %s', async (code, rule) => {
     expect(await lintCore(code)).toContain(rule);
   }, 30_000);
 
   it('accepts ordinary core code (negative)', async () => {
     expect(await lintCore("import { inflateRawSync } from 'node:zlib';\nexport const x = inflateRawSync;")).toEqual([]);
+    expect(
+      await lintCore(
+        "import { Worker } from 'node:worker_threads';\nexport const x = new Worker(new URL('./worker.js', import.meta.url), { env: {} });",
+      ),
+    ).toEqual([]);
   }, 30_000);
 });

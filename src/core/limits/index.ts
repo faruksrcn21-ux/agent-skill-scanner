@@ -18,6 +18,18 @@ export interface Limits {
   readonly ratioFloorBytes: number;
   /** T-B1: maximum size of one tar metadata record (pax header, GNU long name). */
   readonly maxMetadataBytes: number;
+  /** T-B4: maximum nesting depth of parsed data (YAML / JSON). */
+  readonly maxDataDepth: number;
+  /** T-B4: maximum number of nodes in parsed data, alias expansions included (billion laughs). */
+  readonly maxDataNodes: number;
+  /** T-B6: time budget for parsing one file; the worker is killed when it runs out. */
+  readonly parseTimeoutMs: number;
+  /** T-B6: time budget for the whole scan. */
+  readonly totalTimeoutMs: number;
+  /** T-A5: heap limit of a parser worker. */
+  readonly workerHeapMb: number;
+  /** T-A5 / T-B4: stack limit of a parser worker. */
+  readonly workerStackMb: number;
 }
 
 const MiB = 1024 * 1024;
@@ -30,7 +42,35 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   maxCompressionRatio: 100,
   ratioFloorBytes: 1 * MiB,
   maxMetadataBytes: 64 * 1024,
+  maxDataDepth: 64,
+  maxDataNodes: 100_000,
+  parseTimeoutMs: 5_000,
+  totalTimeoutMs: 300_000,
+  workerHeapMb: 256,
+  workerStackMb: 4,
 });
+
+/**
+ * T-B6: a time budget shared by every step of one scan. Steps ask how much time is left and treat
+ * an exhausted budget as INCOMPLETE.
+ */
+export class Deadline {
+  private readonly end: number;
+  private readonly now: () => number;
+
+  constructor(budgetMs: number, now: () => number = () => performance.now()) {
+    this.now = now;
+    this.end = now() + budgetMs;
+  }
+
+  remainingMs(): number {
+    return Math.max(0, this.end - this.now());
+  }
+
+  get expired(): boolean {
+    return this.remainingMs() === 0;
+  }
+}
 
 /** Invalid limit configuration. This comes from the user's own settings, never from scanned content. */
 export class LimitsConfigError extends Error {
