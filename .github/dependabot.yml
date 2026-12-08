@@ -1,0 +1,18 @@
+# T-H1: weekly update proposals for npm dependencies and the pinned GitHub Actions. Every update is a pull
+# request that runs the full CI, including the self-scan; nothing is merged automatically.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    # A version must be public for a week before it is proposed: most hijacked releases are pulled sooner.
+    cooldown:
+      default-days: 7
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

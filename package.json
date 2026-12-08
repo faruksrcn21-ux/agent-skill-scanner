@@ -11,14 +11,19 @@
     "dist/",
     "vendor/"
   ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "engines": {
     "node": ">=22.12.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "node scripts/clean-dist.mjs && tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "self-scan": "npm run build && node scripts/self-scan.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

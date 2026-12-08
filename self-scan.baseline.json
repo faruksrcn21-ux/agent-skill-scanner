@@ -1,0 +1,25 @@
+{
+  "note": "Reviewed findings of npm run self-scan (T-H5). Every entry needs a reason; new findings fail CI until reviewed here.",
+  "findings": [
+    {
+      "code": "file.executable-binary",
+      "location": "package/vendor/tree-sitter-python/tree-sitter-python.wasm",
+      "reason": "Vendored tree-sitter Python grammar (WebAssembly, runs sandboxed). Its SHA-256 is pinned and checked before loading (T-H1); origin in vendor/tree-sitter-python/SOURCE.md."
+    },
+    {
+      "code": "shell.download-pipe-exec",
+      "location": "package/dist/rules/sink.d.ts",
+      "reason": "The rule table message for this finding names the pattern (curl | sh) in plain text; it describes the finding and is never run."
+    },
+    {
+      "code": "shell.download-pipe-exec",
+      "location": "package/dist/rules/sink.js",
+      "reason": "The rule table message for this finding names the pattern (curl | sh) in plain text; it describes the finding and is never run."
+    },
+    {
+      "code": "text.conceal-from-user",
+      "location": "package/dist/rules/text/instructions.js",
+      "reason": "Detection patterns of the conceal-from-user rule (T-E9) contain the phrases they detect."
+    }
+  ]
+}

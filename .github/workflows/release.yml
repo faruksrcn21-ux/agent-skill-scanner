@@ -1,0 +1,42 @@
+# T-H2: publishing to npm only from this workflow, with trusted publishing (OpenID Connect, no npm token stored
+# anywhere) and a provenance attestation that links the package to this commit and workflow.
+#
+# Locked until set up: package.json has "private": true, so npm refuses to publish. Before removing it:
+#   1. npmjs.com: turn on 2FA, create the package's trusted publisher for this repository and this workflow
+#      file (release.yml) with the environment "npm-publish".
+#   2. GitHub: create the environment "npm-publish" with required reviewers, and allow only tags v*.
+name: release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write # the OIDC token npm exchanges for a short-lived publish credential
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag matches package.json
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Check npm supports trusted publishing (11.5.1 or later)
+        run: node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)"
+      - run: npm ci
+      - run: npm audit signatures
+      - run: npm run lint
+      - run: npm test
+      - run: npm run self-scan
+      - run: npm publish --provenance --access public

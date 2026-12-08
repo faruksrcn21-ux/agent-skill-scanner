@@ -26,6 +26,11 @@ export default defineConfig(
     },
   },
   {
+    // Development scripts run on Node; they import process and friends explicitly.
+    files: ['scripts/**/*.mjs'],
+    languageOptions: { globals: { URL: 'readonly' } },
+  },
+  {
     files: ['src/core/**/*.ts', 'src/rules/**/*.ts', 'src/report/**/*.ts', 'src/cli/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { paths: forbiddenModules }],
