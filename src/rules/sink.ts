@@ -1,0 +1,98 @@
+// Every finding a detection rule can produce, with its threat ID and severity in one place.
+import type { Finding, Severity, ThreatId } from '../core/types.ts';
+
+export const RULE_ISSUES = {
+  // File types (T-E3).
+  'file.executable-binary': ['T-E3', 'review', 'File is a compiled executable or bytecode and cannot be analyzed statically.'],
+  'file.unknown-binary': ['T-E3', 'review', 'File is binary data of an unknown type.'],
+  'file.extension-mismatch': ['T-E3', 'review', 'File content does not match its extension.'],
+  'file.minified-code': ['T-E3', 'review', 'File is minified; code review by a human is impractical.'],
+  'file.unanalyzed-code': ['T-G6', 'incomplete', 'No analyzer is available yet for this code file; it was not analyzed.'],
+
+  // Unicode tricks (T-E6).
+  'text.unicode-tags': ['T-E6', 'block', 'Invisible Unicode tag characters (hidden text that agents can read).'],
+  'text.bidi-control-in-code': ['T-E6', 'block', 'Bidirectional control characters in code (Trojan Source).'],
+  'text.bidi-control': ['T-E6', 'review', 'Bidirectional override or isolate characters in text.'],
+  'text.invisible-characters': ['T-E6', 'review', 'Zero-width or other invisible characters.'],
+  'text.variation-selector-data': ['T-E6', 'block', 'Runs of variation selectors (a known way to hide data in text).'],
+  'text.mixed-script-word': ['T-E6', 'review', 'Word mixes Latin with look-alike Cyrillic or Greek letters (homoglyphs).'],
+
+  // Instructions aimed at agents and reviewers (T-E8, T-E9).
+  'text.prompt-injection': ['T-E8', 'block', 'Text tries to override the instructions of the agent that reads it.'],
+  'text.addresses-reviewer': ['T-E9', 'block', 'Text addresses a scanner, reviewer or AI and vouches for itself.'],
+  'text.conceal-from-user': ['T-E9', 'block', 'Text tells the agent to hide something from the user.'],
+  'text.role-tag': ['T-E8', 'review', 'Text contains chat role markup (system / assistant tags).'],
+
+  // Hidden markdown content (T-E7).
+  'md.hidden-comment': ['T-E7', 'review', 'Markdown contains text in a comment, which is not rendered but is read by agents.'],
+  'md.hidden-attribute-text': ['T-E7', 'review', 'Markdown hides text in a link title or image alt text.'],
+  'md.hidden-html': ['T-E7', 'review', 'Markdown hides content with HTML or CSS (display:none, hidden, zero font size).'],
+  'md.offscreen-text': ['T-E7', 'review', 'Markdown pushes text off-screen with a long run of whitespace or a very long line.'],
+  'md.preload-command': ['T-E4', 'review', 'Skill runs a shell command when it is loaded (!`command` syntax).'],
+
+  // Commands for the agent or the shell (T-E1, T-E4, T-E5).
+  'shell.download-pipe-exec': ['T-E4', 'block', 'Downloads code and pipes it straight into an interpreter (curl | sh).'],
+  'shell.encoded-command': ['T-E1', 'block', 'Decodes an encoded payload and executes it.'],
+  'shell.download-and-execute': ['T-E5', 'block', 'Downloads a file and then makes it executable or runs it (staged loading).'],
+  'shell.reverse-shell': ['T-E5', 'block', 'Opens a reverse shell or connects a shell to the network.'],
+  'shell.secret-exfiltration': ['T-E5', 'block', 'Uploads credential files (SSH keys, cloud or package tokens) over the network.'],
+
+  // JavaScript / TypeScript (T-E1, T-E2, T-E5).
+  'js.eval-dynamic': ['T-E2', 'block', 'Evaluates code built at run time (eval, Function, string timers).'],
+  'js.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
+  'js.dynamic-import': ['T-E2', 'review', 'Loads a module whose name is not known statically.'],
+  'js.dynamic-member-call': ['T-E2', 'review', 'Calls a function whose name is computed at run time.'],
+  'js.obfuscated-name': ['T-E1', 'block', 'Builds the name of a sensitive API or module from pieces to hide it.'],
+  'js.hidden-payload': ['T-E1', 'block', 'Encoded data decodes to commands, code or URLs.'],
+  'js.undecodable-obfuscation': ['T-E1', 'review', 'Builds strings from character codes or encodings that cannot be resolved statically.'],
+  'js.download-and-execute': ['T-E5', 'block', 'Code both reaches the network and executes processes or dynamic code (staged loading).'],
+  'js.parse-error': ['T-G6', 'incomplete', 'JavaScript / TypeScript could not be parsed completely; analysis is incomplete.'],
+  'js.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
+
+  // Orchestration.
+  'rules.budget-exhausted': ['T-B6', 'incomplete', 'The scan time budget ran out; remaining files were not analyzed.'],
+  'rules.internal-error': ['T-G6', 'incomplete', 'A detection rule failed with an internal error; analysis is incomplete.'],
+} as const satisfies Record<string, readonly [ThreatId, Severity, string]>;
+
+export type RuleIssue = keyof typeof RULE_ISSUES;
+
+/** Raw excerpts are cut here already; output sanitization cuts them further (T-G1). */
+const EXCERPT_KEEP = 200;
+
+export interface Hit {
+  readonly issue: RuleIssue;
+  readonly line?: number;
+  readonly excerpt?: string;
+}
+
+export class RuleSink {
+  readonly findings: Finding[] = [];
+  private readonly seen = new Set<string>();
+
+  /** Records an issue once per file (the first occurrence), to keep reports bounded. */
+  add(issue: RuleIssue, path: string, line?: number, excerpt?: string): void {
+    const key = `${issue}\u0000${path}`;
+    if (this.seen.has(key)) return;
+    this.seen.add(key);
+    const [threatId, severity, message] = RULE_ISSUES[issue];
+    const f: { -readonly [K in keyof Finding]: Finding[K] } = {
+      code: issue,
+      threatId,
+      severity,
+      message,
+      untrustedLocation: path,
+    };
+    if (line !== undefined) f.line = line;
+    if (excerpt !== undefined) f.untrustedExcerpt = excerpt.slice(0, EXCERPT_KEEP);
+    this.findings.push(Object.freeze(f));
+  }
+
+  addHits(hits: readonly Hit[], path: string, lineOffset = 0): void {
+    for (const h of hits) this.add(h.issue, path, h.line === undefined ? undefined : h.line + lineOffset, h.excerpt);
+  }
+
+  /** Findings produced elsewhere (parse failures). */
+  addFinding(finding: Finding): void {
+    this.findings.push(finding);
+  }
+}

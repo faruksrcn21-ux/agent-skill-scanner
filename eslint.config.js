@@ -2,8 +2,8 @@ import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
-// T-A3: the scanner core must never be able to execute scanned content.
-const T_A3 = 'Forbidden in src/core (T-A3): scanned content must never be executed.';
+// T-A3: the scanner core and its detection rules must never be able to execute scanned content.
+const T_A3 = 'Forbidden in src/core and src/rules (T-A3): scanned content must never be executed.';
 
 const forbiddenModules = [
   'child_process',
@@ -26,7 +26,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['src/core/**/*.ts'],
+    files: ['src/core/**/*.ts', 'src/rules/**/*.ts'],
     rules: {
       'no-restricted-imports': ['error', { paths: forbiddenModules }],
       'no-restricted-syntax': [

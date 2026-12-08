@@ -1,0 +1,57 @@
+// T-B5: every text rule runs in roughly linear time on adversarial input. Each input is about 1 MB,
+// built to make backtracking regexes explode (long runs of partial matches with no completion).
+import { describe, expect, it } from 'vitest';
+import type { Hit } from '../../src/rules/sink.ts';
+import { scanInstructions } from '../../src/rules/text/instructions.ts';
+import { scanMarkdown } from '../../src/rules/text/markdown.ts';
+import { scanShell } from '../../src/rules/text/shell.ts';
+import { scanUnicode } from '../../src/rules/text/unicode.ts';
+
+const SIZE = 1_000_000;
+const fill = (unit: string): string => unit.repeat(Math.ceil(SIZE / unit.length));
+/** Generous on slow CI machines; a catastrophic regex takes minutes on 1 MB. */
+const BUDGET_MS = 3000;
+
+const ALL: readonly [string, (t: string) => unknown][] = [
+  ['shell', scanShell],
+  ['markdown', (t) => scanMarkdown(t).hits],
+  ['instructions', scanInstructions],
+  ['unicode', (t): Hit[] => scanUnicode(t, true)],
+];
+
+const INPUTS: readonly [string, string][] = [
+  ['spaces', fill(' ')],
+  ['one long word', fill('a')],
+  ['download words', fill('curl ')],
+  ['download without pipe target', fill('curl x |')],
+  ['base64 decode', fill('base64 -d ')],
+  ['powershell flags', fill('powershell -e ')],
+  ['upload flags', fill('curl -d @')],
+  ['tags without end', fill('<a ')],
+  ['style attributes', fill('style="')],
+  ['link openers', fill('](')],
+  ['image openers', fill('![')],
+  ['comment openers', fill('<!--')],
+  ['nbsp entities', fill('&nbsp;')],
+  ['ignore words', fill('ignore ')],
+  ['address words', fill('note to the ai ')],
+  ['do not tell', fill('do not tell the ')],
+  ['Turkish words', fill('önceki tüm talimat ')],
+  ['Arabic words', fill('تجاهل ')],
+  ['mixed scripts', fill('aа')],
+  ['many lines', fill('x\n')],
+  ['continuations', fill('a \\\n')],
+];
+
+describe('linear time on adversarial input (T-B5)', () => {
+  for (const [name, input] of INPUTS) {
+    it(`all rules finish quickly on ${name}`, () => {
+      for (const [rule, scan] of ALL) {
+        const start = performance.now();
+        scan(input);
+        const ms = performance.now() - start;
+        expect(ms, `${rule} took ${ms.toFixed(0)} ms`).toBeLessThan(BUDGET_MS);
+      }
+    });
+  }
+});

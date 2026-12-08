@@ -98,4 +98,14 @@ describe('T-A3 ESLint guard', () => {
       ),
     ).toEqual([]);
   }, 30_000);
+
+  it('applies the same restrictions to src/rules', async () => {
+    const lintRules = async (code: string) => {
+      const [result] = await eslint.lintText(code, { filePath: join(ROOT, 'src', 'rules', '__guard_probe__.ts') });
+      return result?.messages.map((m) => m.ruleId) ?? [];
+    };
+    expect(await lintRules("import { exec } from 'node:child_process';\nexport const x = exec;")).toContain('no-restricted-imports');
+    expect(await lintRules('export const x = (s: string) => import(s);')).toContain('no-restricted-syntax');
+    expect(await lintRules("export const x = /\\bcurl\\b/.test('curl');")).toEqual([]);
+  }, 30_000);
 });

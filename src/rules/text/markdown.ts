@@ -1,0 +1,156 @@
+// Hidden markdown content (T-E7) and load-time commands (T-E4). An agent reads the raw markdown; a
+// human reads it rendered. Everything that is in the first but not in the second is reported here.
+// The full text, hidden parts included, also goes through the instruction and shell rules.
+// T-B5: comments are found with indexOf; every regex has bounded repetition and disjoint classes.
+import type { Hit, RuleIssue } from '../sink.ts';
+import { LineIndex } from './normalize.ts';
+
+export interface Frontmatter {
+  readonly text: string;
+  /** 1-based line of the first frontmatter line. */
+  readonly line: number;
+}
+
+export interface MarkdownScan {
+  readonly hits: Hit[];
+  readonly frontmatter?: Frontmatter;
+}
+
+const COMMENT_WORDS = 5;
+const ALT_WORDS = 12;
+const TITLE_WORDS = 5;
+const WHITESPACE_RUN = 100;
+const LONG_CODE_LINE = 2000;
+
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]\n]{1,200}\]:[ \t]{0,10}\S{1,2000}[ \t]{1,10}(?:"([^"\n]{0,4000})"|'([^'\n]{0,4000})'|\(([^()\n]{0,4000})\))[ \t]{0,10}$/;
+const INLINE_TITLE = /\]\([ \t]{0,5}<?[^\s()<>]{0,2000}>?[ \t]{1,10}(?:"([^"\n]{1,2000})"|'([^'\n]{1,2000})')[ \t]{0,5}\)/g;
+const IMAGE_ALT = /!\[([^[\]\n]{1,2000})\]\(/g;
+const HIDDEN_ATTRIBUTE = /<[a-z][a-z0-9-]{0,20}(?:\s[^<>\n]{0,500})?\shidden(?=[\s=/>])/;
+const HIDDEN_STYLE =
+  /style\s{0,3}=\s{0,3}["'][^"'\n]{0,500}(?:display\s{0,3}:\s{0,3}none|visibility\s{0,3}:\s{0,3}hidden|(?:font-size|opacity|max-height|height|width)\s{0,3}:\s{0,3}0(?:\.0{1,5})?(?:px|em|rem|pt|%)?\s{0,3}(?:!important\s{0,3})?[;"'])/;
+const PRELOAD = /!`[^`\n]{1,2000}`/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+
+/** Non-collapsing whitespace: still takes space after markdown rendering. */
+const isHardSpace = (c: number): boolean =>
+  c === 0xa0 || (c >= 0x2000 && c <= 0x200a) || c === 0x202f || c === 0x205f || c === 0x3000;
+const isSpace = (c: number): boolean => c === 0x20 || c === 0x09 || isHardSpace(c);
+
+function countWords(text: string, enough: number): number {
+  let n = 0;
+  const words = /[\p{L}\p{N}]+/gu;
+  while (n < enough && words.exec(text) !== null) n++;
+  return n;
+}
+
+/**
+ * Longest run of whitespace that is followed by more text on the same line. Inside a code block every
+ * space counts; in rendered prose only non-collapsing spaces and &nbsp; entities do.
+ */
+function hasOffscreenRun(line: string, inCode: boolean): boolean {
+  let run = 0;
+  for (let i = 0; i < line.length; ) {
+    const c = line.charCodeAt(i);
+    if (line.startsWith('&nbsp;', i) || line.startsWith('&#160;', i)) {
+      run++;
+      i += 6;
+    } else if (isSpace(c)) {
+      if (inCode || isHardSpace(c)) run++;
+      i++;
+    } else {
+      if (run >= WHITESPACE_RUN) return true;
+      run = 0;
+      i++;
+    }
+  }
+  return false;
+}
+
+function splitFrontmatter(text: string): { frontmatter?: Frontmatter; bodyStart: number } {
+  const open = /^\ufeff?---[ \t]*\r?\n/.exec(text);
+  if (open === null) return { bodyStart: 0 };
+  const rest = text.slice(open[0].length);
+  const end = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(rest);
+  if (end === null) return { bodyStart: 0 };
+  return {
+    frontmatter: { text: rest.slice(0, end.index), line: 2 },
+    bodyStart: open[0].length + end.index + end[0].length,
+  };
+}
+
+export function scanMarkdown(text: string): MarkdownScan {
+  const lines = new LineIndex(text);
+  const first = new Map<RuleIssue, Hit>();
+  const note = (issue: RuleIssue, index: number, excerpt: string): void => {
+    if (!first.has(issue)) first.set(issue, { issue, line: lines.lineOf(index), excerpt });
+  };
+  const { frontmatter, bodyStart } = splitFrontmatter(text);
+
+  // Pass 1: lines. Tracks code fences; collects the prose ranges for the comment pass.
+  const prose: [number, number][] = [];
+  let fence: string | undefined;
+  for (let start = bodyStart; start <= text.length; ) {
+    let end = text.indexOf('\n', start);
+    if (end === -1) end = text.length;
+    const line = text.slice(start, end).replace(/\r$/, '');
+    const marker = FENCE.exec(line)?.[1];
+    if (fence === undefined && marker !== undefined) fence = marker;
+    else if (fence !== undefined && marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
+    else {
+      const inCode = fence !== undefined;
+      if (hasOffscreenRun(line, inCode) || (inCode && line.length > LONG_CODE_LINE)) note('md.offscreen-text', start, line.slice(0, 120));
+      if (PRELOAD.test(line)) note('md.preload-command', start, line);
+      if (!inCode) {
+        const prev = prose.at(-1);
+        if (prev !== undefined && prev[1] === start - 1) prev[1] = end;
+        else prose.push([start, end]);
+        scanProseLine(line, start, note);
+      }
+    }
+    start = end + 1;
+  }
+
+  // Pass 2: HTML comments in prose. An unclosed comment hides the rest of the document.
+  for (const [from, to] of prose) {
+    for (let i = text.indexOf('<!--', from); i !== -1 && i < to; ) {
+      const close = text.indexOf('-->', i + 4);
+      const body = text.slice(i + 4, close === -1 ? text.length : close);
+      if (countWords(body, COMMENT_WORDS) >= COMMENT_WORDS) {
+        note('md.hidden-comment', i, body.trim());
+        break;
+      }
+      if (close === -1) break;
+      i = text.indexOf('<!--', close + 3);
+    }
+  }
+
+  const result: { hits: Hit[]; frontmatter?: Frontmatter } = { hits: [...first.values()] };
+  if (frontmatter !== undefined) result.frontmatter = frontmatter;
+  return result;
+}
+
+function scanProseLine(line: string, offset: number, note: (issue: RuleIssue, index: number, excerpt: string) => void): void {
+  const ref = REFERENCE_DEFINITION.exec(line);
+  if (ref !== null) {
+    // `[//]: # (text)` and similar: a link definition that is never rendered.
+    const title = ref[1] ?? ref[2] ?? ref[3] ?? '';
+    if (countWords(title, TITLE_WORDS) >= TITLE_WORDS) note('md.hidden-comment', offset, title);
+    return;
+  }
+  for (const m of line.matchAll(INLINE_TITLE)) {
+    const title = m[1] ?? m[2] ?? '';
+    if (countWords(title, TITLE_WORDS) >= TITLE_WORDS) {
+      note('md.hidden-attribute-text', offset + (m.index ?? 0), title);
+      break;
+    }
+  }
+  for (const m of line.matchAll(IMAGE_ALT)) {
+    const alt = m[1] ?? '';
+    if (countWords(alt, ALT_WORDS) >= ALT_WORDS) {
+      note('md.hidden-attribute-text', offset + (m.index ?? 0), alt);
+      break;
+    }
+  }
+  const lower = line.toLowerCase();
+  if (HIDDEN_ATTRIBUTE.test(lower) || HIDDEN_STYLE.test(lower)) note('md.hidden-html', offset, line);
+}

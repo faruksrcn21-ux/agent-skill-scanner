@@ -19,4 +19,11 @@ export interface Finding {
    * UNTRUSTED raw scanned content: it must go through src/core/sanitize before any output (T-G1, T-G2).
    */
   readonly untrustedLocation?: string;
+  /** 1-based line inside the file named by untrustedLocation. */
+  readonly line?: number;
+  /**
+   * The text that triggered the finding. UNTRUSTED raw scanned content: it must go through
+   * toUntrustedExcerpt before any output (T-G1, T-G2, T-G5).
+   */
+  readonly untrustedExcerpt?: string;
 }

@@ -85,14 +85,25 @@ function isFinding(value: unknown): value is Finding {
     /^T-[A-Z]\d{1,3}$/.test(f['threatId']) &&
     SEVERITIES.has(f['severity']) &&
     typeof f['message'] === 'string' &&
-    (f['untrustedLocation'] === undefined || typeof f['untrustedLocation'] === 'string')
+    (f['untrustedLocation'] === undefined || typeof f['untrustedLocation'] === 'string') &&
+    (f['untrustedExcerpt'] === undefined || typeof f['untrustedExcerpt'] === 'string') &&
+    (f['line'] === undefined || (Number.isSafeInteger(f['line']) && (f['line'] as number) > 0))
   );
 }
 
 /** Copies only the known fields, so nothing unexpected travels into reports. */
 function attribute(f: Finding, layer: string): AttributedFinding {
-  const base = { code: f.code, threatId: f.threatId, severity: f.severity, message: f.message, layer };
-  return Object.freeze(f.untrustedLocation === undefined ? base : { ...base, untrustedLocation: f.untrustedLocation });
+  const out: { -readonly [K in keyof AttributedFinding]: AttributedFinding[K] } = {
+    code: f.code,
+    threatId: f.threatId,
+    severity: f.severity,
+    message: f.message,
+    layer,
+  };
+  if (f.untrustedLocation !== undefined) out.untrustedLocation = f.untrustedLocation;
+  if (f.line !== undefined) out.line = f.line;
+  if (f.untrustedExcerpt !== undefined) out.untrustedExcerpt = f.untrustedExcerpt;
+  return Object.freeze(out);
 }
 
 function build(findings: readonly AttributedFinding[]): Decision {

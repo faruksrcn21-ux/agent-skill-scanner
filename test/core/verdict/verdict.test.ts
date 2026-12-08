@@ -86,6 +86,17 @@ describe('rule 4: findings can only go up (final = max of all layers)', () => {
     }
   });
 
+  it('keeps location, line and excerpt, and rejects a bad line number', () => {
+    const located = { ...finding('review'), untrustedLocation: 'SKILL.md', line: 3, untrustedExcerpt: 'x' };
+    expect(decide([{ layer: 'rules', findings: [located], complete: true }]).findings[0]).toMatchObject({
+      untrustedLocation: 'SKILL.md',
+      line: 3,
+      untrustedExcerpt: 'x',
+    });
+    const bad = { ...finding('review'), line: 0 };
+    expect(decide([{ layer: 'rules', findings: [bad], complete: true }]).verdict).toBe('INCOMPLETE');
+  });
+
   it('returns frozen decisions', () => {
     const d = decide([layer('static', ['review'])]);
     expect(Object.isFrozen(d)).toBe(true);
