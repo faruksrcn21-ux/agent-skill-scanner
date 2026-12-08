@@ -6,8 +6,9 @@ export type JsFlavor = 'js' | 'ts' | 'tsx';
 
 export type WorkerTask =
   | { readonly kind: 'json' | 'yaml'; readonly text: string; readonly limits: DataLimits }
-  /** Static analysis of JavaScript / TypeScript; handled by the rules worker (src/rules/js). */
+  /** Static analysis of code; handled by the code worker (src/rules/code). */
   | { readonly kind: 'js'; readonly text: string; readonly flavor: JsFlavor; readonly maxAstDepth: number }
+  | { readonly kind: 'python'; readonly text: string; readonly maxAstDepth: number }
   /** Self-check: how many environment variables the worker can see (expected: 0). */
   | { readonly kind: 'probe-env' };
 

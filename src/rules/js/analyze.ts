@@ -6,6 +6,7 @@
 // number operations on literal data.
 import { parse } from '@babel/parser';
 import type { JsFlavor } from '../../core/parse/index.ts';
+import { BASE64, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 
@@ -31,11 +32,6 @@ const text = (n: AstNode | undefined, key: string): string | undefined => {
   return typeof v === 'string' ? v : undefined;
 };
 
-/** Limits on our own work, independent of the configurable limits. */
-const MAX_STRING = 100_000;
-const MAX_FOLD_DEPTH = 100;
-const PAYLOAD_BUDGET = 5_000_000;
-const ENCODED_LITERAL_MIN = 32;
 
 const PARSE_OPTIONS = {
   sourceType: 'unambiguous',
@@ -81,36 +77,6 @@ const moduleBase = (name: string): string => {
   const bare = name.startsWith('node:') ? name.slice(5) : name;
   return bare.startsWith('@') ? bare.split('/').slice(0, 2).join('/') : (bare.split('/')[0] ?? bare);
 };
-
-// --- decoded payloads -------------------------------------------------------------------------
-
-const URL_LIKE = /\b(?:https?|wss?|ftp):\/\/[^\s'"]{3,}/i;
-const CODE_LIKE =
-  /\b(?:require|import)\s{0,5}\(|child_process|\beval\s{0,5}\(|\b(?:exec|execsync|execfile|spawn|spawnsync)\s{0,5}\(|new\s{1,5}function\b|process\.env|\/bin\/(?:ba|z)?sh\b|powershell|cmd\.exe|\bfunction\s{0,5}\(|=>/i;
-
-function looksLikePayload(s: string): boolean {
-  return URL_LIKE.test(s) || CODE_LIKE.test(s) || scanShell(s).length > 0;
-}
-
-const isPrintable = (s: string): boolean => {
-  if (s.length === 0) return false;
-  let good = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c === 9 || c === 10 || c === 13 || (c >= 0x20 && c < 0x7f)) good++;
-  }
-  return good / s.length >= 0.9;
-};
-
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-const BASE64URL = /^[A-Za-z0-9_-]+={0,2}$/;
-const HEX = /^(?:[0-9a-fA-F]{2})+$/;
-
-function decodeLiteral(s: string): string | undefined {
-  if (HEX.test(s)) return Buffer.from(s, 'hex').toString('latin1');
-  if (s.length % 4 !== 1 && (BASE64.test(s) || BASE64URL.test(s))) return Buffer.from(s, 'base64').toString('latin1');
-  return undefined;
-}
 
 // --- scope ------------------------------------------------------------------------------------
 
@@ -509,9 +475,8 @@ class Analysis {
   private readonly scope = new Scope();
   private readonly folder = new Folder(this.scope);
   private readonly refs = new Map<AstNode, Ref | null>();
-  private readonly hits = new Map<RuleIssue, Hit>();
+  private readonly out = new HitCollector({ hidden: 'js.hidden-payload', undecodable: 'js.undecodable-obfuscation' });
   private readonly source: string;
-  private budget = PAYLOAD_BUDGET;
   private network = false;
   private write = false;
   private dynamicExec: AstNode | undefined;
@@ -522,18 +487,13 @@ class Analysis {
   }
 
   hit(issue: RuleIssue, node: AstNode | undefined, excerpt?: string): void {
-    if (this.hits.has(issue)) return;
+    if (this.out.has(issue)) return;
     const start = node?.start ?? 0;
-    const h: { -readonly [K in keyof Hit]: Hit[K] } = { issue };
-    const quote = (excerpt ?? this.source.slice(start, Math.min(node?.end ?? start, start + 160))).slice(0, 160);
-    if (quote !== '') h.excerpt = quote;
-    const line = node?.loc?.start.line;
-    if (line !== undefined) h.line = line;
-    this.hits.set(issue, h);
+    this.out.add(issue, node?.loc?.start.line, excerpt ?? this.source.slice(start, Math.min(node?.end ?? start, start + 160)));
   }
 
   result(): Hit[] {
-    return [...this.hits.values()];
+    return this.out.result();
   }
 
   run(nodes: readonly AstNode[]): void {
@@ -634,11 +594,7 @@ class Analysis {
         }
         break;
       case 'StringLiteral': {
-        const v = text(n, 'value') ?? '';
-        if (v.length >= ENCODED_LITERAL_MIN && v.length <= MAX_STRING) {
-          const decoded = decodeLiteral(v);
-          if (decoded !== undefined && isPrintable(decoded)) this.payload(decoded, n);
-        }
+        this.out.encodedLiteral(text(n, 'value') ?? '', n.loc?.start.line);
         break;
       }
       default:
@@ -819,12 +775,7 @@ class Analysis {
   }
 
   private payload(value: string, n: AstNode): void {
-    if (this.budget <= 0) {
-      this.hit('js.undecodable-obfuscation', n);
-      return;
-    }
-    this.budget -= value.length;
-    if (looksLikePayload(value)) this.hit('js.hidden-payload', n, value);
+    this.out.payload(value, n.loc?.start.line);
   }
 }
 

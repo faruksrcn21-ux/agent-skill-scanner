@@ -18,7 +18,8 @@ export type ParseFailure =
   | 'too-large'
   | 'timeout'
   | 'budget-exhausted'
-  | 'crash';
+  | 'crash'
+  | 'integrity';
 
 export type ParseOutcome = { readonly ok: true; readonly value: SafeData } | { readonly ok: false; readonly reason: ParseFailure };
 

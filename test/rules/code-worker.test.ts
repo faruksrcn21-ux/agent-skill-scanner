@@ -1,11 +1,11 @@
 // T-A5 / T-B6: JS analysis runs in an isolated worker; its replies are checked, failures are INCOMPLETE.
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveLimits, type Limits } from '../../src/core/limits/index.ts';
-import { JsAnalyzer, jsFlavor, toHits } from '../../src/rules/js/index.ts';
+import { CodeAnalyzer, jsFlavor, toHits } from '../../src/rules/code/index.ts';
 
-const open: JsAnalyzer[] = [];
-const analyzer = (overrides: Partial<Limits> = {}): JsAnalyzer => {
-  const a = new JsAnalyzer(resolveLimits(overrides));
+const open: CodeAnalyzer[] = [];
+const analyzer = (overrides: Partial<Limits> = {}): CodeAnalyzer => {
+  const a = new CodeAnalyzer(resolveLimits(overrides));
   open.push(a);
   return a;
 };
@@ -13,37 +13,57 @@ afterEach(async () => {
   await Promise.all(open.splice(0).map((a) => a.close()));
 });
 
-describe('JsAnalyzer', () => {
+describe('CodeAnalyzer', () => {
   it('runs with an empty environment', async () => {
     expect(await analyzer().probeWorkerEnv()).toBe(0);
   }, 30_000);
 
   it('returns hits from the worker', async () => {
-    expect(await analyzer().analyze('const a = 1;\neval(x)', 'a.js')).toEqual({
+    expect(await analyzer().analyze('const a = 1;\neval(x)', 'a.js', 'js')).toEqual({
       ok: true,
       hits: [{ issue: 'js.eval-dynamic', line: 2, excerpt: 'eval(x)' }],
     });
   }, 30_000);
 
   it('picks the syntax flavor from the extension', async () => {
-    expect(await analyzer().analyze('const f = <T,>(a: T): T => a;', 'a.ts')).toEqual({ ok: true, hits: [] });
+    expect(await analyzer().analyze('const f = <T,>(a: T): T => a;', 'a.ts', 'js')).toEqual({ ok: true, hits: [] });
     expect(jsFlavor('a/b.tsx')).toBe('tsx');
     expect(jsFlavor('a.MTS')).toBe('ts');
     expect(jsFlavor('bin/tool')).toBe('js');
   });
 
   it('reports a deep tree that overflows the worker stack as too deep (T-B4)', async () => {
-    const out = await analyzer({ workerStackMb: 1 }).analyze(`${'('.repeat(50_000)}1${')'.repeat(50_000)}`, 'a.js');
+    const out = await analyzer({ workerStackMb: 1 }).analyze(`${'('.repeat(50_000)}1${')'.repeat(50_000)}`, 'a.js', 'js');
     expect(out.ok ? out.hits.map((h) => h.issue) : out.reason).toEqual(['js.too-deep']);
   }, 30_000);
 
   it('stops at the time limit (T-B6)', async () => {
     const big = 'const a = [1, 2, 3].map((x) => x * 2);\n'.repeat(60_000);
-    expect(await analyzer({ parseTimeoutMs: 1 }).analyze(big, 'a.js')).toEqual({ ok: false, reason: 'timeout' });
+    expect(await analyzer({ codeTimeoutMs: 1 }).analyze(big, 'a.js', 'js')).toEqual({ ok: false, reason: 'timeout' });
   }, 30_000);
 
+  it('analyzes Python in the same worker', async () => {
+    const a = analyzer();
+    expect(await a.analyze('import os\n\nexec(code)\n', 'tool.py', 'python')).toEqual({
+      ok: true,
+      hits: [{ issue: 'py.eval-dynamic', line: 3, excerpt: 'exec(code)' }],
+    });
+    expect(await a.analyze('eval(x)', 'a.js', 'js')).toMatchObject({ ok: true, hits: [{ issue: 'js.eval-dynamic' }] });
+  }, 30_000);
+
+  it('stops Python analysis at the time limit (T-B6)', async () => {
+    const big = 'x = [i * 2 for i in range(10) if i % 3]\n'.repeat(60_000);
+    expect(await analyzer({ codeTimeoutMs: 1 }).analyze(big, 'a.py', 'python')).toEqual({ ok: false, reason: 'timeout' });
+  }, 30_000);
+
+  it('finishes a Python file at the size limit within the default time budget (T-B6)', async () => {
+    const unit = 'def f(a, b=2):\n    o = {"k": a + "x", "v": [x * 2 for x in (b, 2, 3)]}\n    return "-".join(o["k"].split(","))\n';
+    const big = unit.repeat(Math.floor(5 * 1024 * 1024 / unit.length));
+    expect(await analyzer().analyze(big, 'big.py', 'python')).toEqual({ ok: true, hits: [] });
+  }, 60_000);
+
   it('refuses files above the size limit (T-B1)', async () => {
-    expect(await analyzer({ maxFileBytes: 10 }).analyze('const a = 1; // long enough', 'a.js')).toEqual({ ok: false, reason: 'too-large' });
+    expect(await analyzer({ maxFileBytes: 10 }).analyze('const a = 1; // long enough', 'a.js', 'js')).toEqual({ ok: false, reason: 'too-large' });
   });
 });
 

@@ -84,6 +84,7 @@ describe('parseFailureFinding', () => {
     ['timeout', 'T-B6'],
     ['budget-exhausted', 'T-B6'],
     ['crash', 'T-A5'],
+    ['integrity', 'T-H1'],
     ['too-large', 'T-B1'],
     ['syntax', 'T-G6'],
   ] as const)('%s → INCOMPLETE finding with %s', (reason, threatId) => {

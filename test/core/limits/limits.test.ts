@@ -29,6 +29,7 @@ describe('limits', () => {
     expect(resolveLimits({ maxAstDepth: 50 }).maxAstDepth).toBe(50);
     expect(() => resolveLimits({ maxAstDepth: 0 })).toThrow();
     expect(DEFAULT_LIMITS.parseTimeoutMs).toBeLessThan(DEFAULT_LIMITS.totalTimeoutMs);
+    expect(DEFAULT_LIMITS.codeTimeoutMs).toBeLessThan(DEFAULT_LIMITS.totalTimeoutMs);
     expect(Object.isFrozen(DEFAULT_LIMITS)).toBe(true);
   });
 

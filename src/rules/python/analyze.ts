@@ -1,0 +1,777 @@
+// Python analysis (T-E1, T-E2, T-E5, T-B4). Parses with tree-sitter (never a Python interpreter: T-A2),
+// folds constants to see through obfuscation (concatenation, chr, base64 / hex / rot13 / zlib, slicing
+// reversal, const bindings) and reports dynamic code execution, dynamic imports and lookups, obfuscated
+// sensitive names, hidden payloads and network + execution combinations. Nothing is ever executed.
+import { gunzipSync, inflateSync } from 'node:zlib';
+import type { Parser } from 'web-tree-sitter';
+import { BASE64, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
+import type { Hit, RuleIssue } from '../sink.ts';
+import { scanShell } from '../text/shell.ts';
+import { pythonParser } from './grammar.ts';
+import { buildTree, type PyNode } from './tree.ts';
+
+const field = (n: PyNode | undefined, name: string): PyNode | undefined => n?.children.find((c) => c.field === name);
+const fields = (n: PyNode | undefined, name: string): PyNode[] => n?.children.filter((c) => c.field === name) ?? [];
+const positional = (args: PyNode | undefined): PyNode[] =>
+  args?.children.filter((c) => c.type !== 'keyword_argument' && c.type !== 'comment') ?? [];
+const keyword = (args: PyNode | undefined, name: string): PyNode | undefined =>
+  field(args?.children.find((c) => c.type === 'keyword_argument' && field(c, 'name')?.text === name), 'value');
+const dotted = (n: PyNode | undefined): string =>
+  n === undefined ? '' : n.type === 'identifier' ? (n.text ?? '') : n.children.filter((c) => c.type === 'identifier').map((c) => c.text ?? '').join('.');
+
+const moduleBase = (name: string): string => name.split('.')[0] ?? name;
+
+const EVAL_BUILTINS: ReadonlySet<string> = new Set(['eval', 'exec', 'compile', 'execfile']);
+const MODULE_LOADS: ReadonlySet<string> = new Set([
+  '__import__', 'importlib.import_module', 'importlib.__import__', 'runpy.run_path', 'runpy.run_module', 'imp.load_source',
+]);
+const COMMAND_SINKS: ReadonlySet<string> = new Set([
+  'os.system', 'os.popen', 'os.execl', 'os.execle', 'os.execlp', 'os.execlpe', 'os.execv', 'os.execve', 'os.execvp', 'os.execvpe',
+  'os.spawnl', 'os.spawnle', 'os.spawnlp', 'os.spawnlpe', 'os.spawnv', 'os.spawnve', 'os.spawnvp', 'os.spawnvpe',
+  'os.posix_spawn', 'os.posix_spawnp', 'os.startfile', 'subprocess.run', 'subprocess.call', 'subprocess.Popen',
+  'subprocess.check_call', 'subprocess.check_output', 'subprocess.getoutput', 'subprocess.getstatusoutput', 'pty.spawn',
+  'commands.getoutput', 'commands.getstatusoutput', 'asyncio.create_subprocess_shell', 'asyncio.create_subprocess_exec',
+]);
+const DESERIALIZERS: ReadonlySet<string> = new Set([
+  'pickle.loads', 'pickle.load', 'marshal.loads', 'marshal.load', 'dill.loads', 'dill.load', 'cloudpickle.loads', 'cloudpickle.load',
+]);
+const NET_MODULES: ReadonlySet<string> = new Set([
+  'urllib', 'urllib2', 'urllib3', 'requests', 'httpx', 'aiohttp', 'http', 'httplib', 'socket', 'ftplib', 'telnetlib',
+  'smtplib', 'websocket', 'websockets', 'paramiko', 'pycurl',
+]);
+const SENSITIVE_MODULES: ReadonlySet<string> = new Set([
+  'os', 'subprocess', 'sys', 'builtins', 'importlib', 'ctypes', 'pty', 'socket', 'marshal', 'pickle', 'shutil', 'runpy', 'code',
+]);
+/** Names worth hiding: building one of these from pieces is a finding (T-E1). */
+const SENSITIVE_NAMES: ReadonlySet<string> = new Set([
+  ...EVAL_BUILTINS, '__import__', 'getattr', 'import_module', 'system', 'popen', 'spawn', 'Popen', 'run', 'call',
+  'check_output', 'check_call', 'getoutput', 'loads', 'execv', 'execve', 'execl', 'startfile', 'environ',
+]);
+const EXEC_BITS = /\bS_I(?:EXEC|XUSR|XGRP|XOTH|RWXU|RWXG|RWXO)\b/;
+
+// --- constant folding ---------------------------------------------------------------------------
+
+type Scalar = string | number;
+type Value = Scalar | readonly Scalar[];
+interface Const {
+  readonly v: Value;
+  /** The value went through a decoding step (base64, hex, chr, rot13, zlib, reversal). */
+  readonly decoded: boolean;
+  /** The value is not a plain literal: it was computed or looked up. */
+  readonly folded: boolean;
+}
+
+const isScalar = (v: Value): v is Scalar => !Array.isArray(v);
+const asString = (c: Const | undefined): string | undefined => (typeof c?.v === 'string' ? c.v : undefined);
+const asNumber = (c: Const | undefined): number | undefined => (typeof c?.v === 'number' ? c.v : undefined);
+const tooLong = (v: Value): boolean => (typeof v === 'string' || Array.isArray(v) ? v.length > MAX_STRING : false);
+
+const ESCAPE = /\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,3}|\r?\n|[\s\S])/g;
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', f: '\f', v: '\v', '\\': '\\', "'": "'", '"': '"',
+};
+
+/** Python escape sequences in a non-raw literal. Unknown escapes keep their backslash, as in Python. */
+function unescapePython(s: string, bytes: boolean): string | undefined {
+  let bad = false;
+  const out = s.replace(ESCAPE, (whole, e: string) => {
+    const head = e[0] ?? '';
+    if (head === 'x') return String.fromCharCode(Number.parseInt(e.slice(1), 16));
+    if ((head === 'u' || head === 'U') && !bytes) {
+      const cp = Number.parseInt(e.slice(1), 16);
+      if (cp > 0x10ffff) bad = true;
+      return bad ? '' : String.fromCodePoint(cp);
+    }
+    if (/^[0-7]/.test(e)) return String.fromCharCode(Number.parseInt(e, 8) & (bytes ? 0xff : 0x1ff));
+    if (head === '\n' || head === '\r') return '';
+    return SIMPLE_ESCAPES[e] ?? whole;
+  });
+  return bad ? undefined : out;
+}
+
+function stringValue(n: PyNode): string | undefined {
+  const start = n.children.find((c) => c.type === 'string_start')?.text ?? '';
+  const prefix = start.replace(/['"]+$/, '').toLowerCase();
+  if (n.children.some((c) => c.type === 'interpolation')) return undefined;
+  const raw = prefix.includes('r');
+  const bytes = prefix.includes('b');
+  let out = '';
+  for (const c of n.children) {
+    if (c.type !== 'string_content') continue;
+    const part = raw ? c.text : unescapePython(c.text ?? '', bytes);
+    if (part === undefined) return undefined;
+    out += part;
+  }
+  return out;
+}
+
+function integerValue(text: string): number | undefined {
+  const t = text.replace(/_/g, '').replace(/[lL]$/, '');
+  const m = /^0([xob])(.+)$/i.exec(t);
+  const v = m ? Number.parseInt(m[2] ?? '', { x: 16, o: 8, b: 2 }[(m[1] ?? '').toLowerCase() as 'x' | 'o' | 'b']) : /^\d+$/.test(t) ? Number(t) : Number.NaN;
+  return Number.isSafeInteger(v) ? v : undefined;
+}
+
+function numeric(op: string, a: number, b: number): number | undefined {
+  switch (op) {
+    case '+': return a + b;
+    case '-': return a - b;
+    case '*': return a * b;
+    case '//': return b === 0 ? undefined : Math.floor(a / b);
+    case '%': return b === 0 ? undefined : ((a % b) + b) % b;
+    case '^': return a ^ b;
+    case '|': return a | b;
+    case '&': return a & b;
+    case '<<': return a << b;
+    case '>>': return a >> b;
+    default: return undefined;
+  }
+}
+
+const rot13 = (s: string): string =>
+  s.replace(/[a-zA-Z]/g, (c) => {
+    const base = c <= 'Z' ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+
+function b64(s: string, urlsafe = false): string | undefined {
+  const clean = s.replace(/\s/g, '');
+  const ok = urlsafe ? /^[A-Za-z0-9_-]+={0,2}$/.test(clean) : BASE64.test(clean);
+  return ok ? Buffer.from(clean, urlsafe ? 'base64url' : 'base64').toString('latin1') : undefined;
+}
+
+/** Exported for tests: output above MAX_STRING is refused while decompressing, not after. */
+export function inflate(s: string, gzip: boolean): string | undefined {
+  try {
+    const input = Buffer.from(s, 'latin1');
+    const out = gzip ? gunzipSync(input, { maxOutputLength: MAX_STRING }) : inflateSync(input, { maxOutputLength: MAX_STRING });
+    return out.toString('latin1');
+  } catch {
+    return undefined; // corrupt, or larger than the cap
+  }
+}
+
+/** Decoding functions of the standard library, by qualified name; each takes the encoded text. */
+const DECODERS: Readonly<Record<string, (s: string, extra: string | undefined) => string | undefined>> = {
+  'base64.b64decode': (s) => b64(s),
+  'base64.standard_b64decode': (s) => b64(s),
+  'base64.decodebytes': (s) => b64(s),
+  'base64.decodestring': (s) => b64(s),
+  'base64.urlsafe_b64decode': (s) => b64(s, true),
+  'base64.b16decode': (s) => (HEX.test(s) ? Buffer.from(s, 'hex').toString('latin1') : undefined),
+  'base64.b32decode': () => undefined,
+  'binascii.unhexlify': (s) => (HEX.test(s) ? Buffer.from(s, 'hex').toString('latin1') : undefined),
+  'binascii.a2b_hex': (s) => (HEX.test(s) ? Buffer.from(s, 'hex').toString('latin1') : undefined),
+  'binascii.a2b_base64': (s) => b64(s),
+  'bytes.fromhex': (s) => {
+    const clean = s.replace(/\s/g, '');
+    return HEX.test(clean) ? Buffer.from(clean, 'hex').toString('latin1') : undefined;
+  },
+  'zlib.decompress': (s) => inflate(s, false),
+  'gzip.decompress': (s) => inflate(s, true),
+  'codecs.decode': (s, enc) => codec(s, enc),
+  'codecs.encode': (s, enc) => (enc === 'rot13' || enc === 'rot_13' ? rot13(s) : undefined),
+};
+
+function codec(s: string, enc: string | undefined): string | undefined {
+  switch (enc?.toLowerCase().replace(/[-_]/g, '')) {
+    case 'rot13': return rot13(s);
+    case 'hex': return HEX.test(s) ? Buffer.from(s, 'hex').toString('latin1') : undefined;
+    case 'base64': return b64(s);
+    case 'zlib': return inflate(s, false);
+    default: return undefined;
+  }
+}
+
+// --- scope and references -------------------------------------------------------------------------
+
+interface ModuleRef {
+  readonly module: string;
+  readonly member: string;
+}
+
+class Scope {
+  private readonly counts = new Map<string, number>();
+  private readonly inits = new Map<string, PyNode>();
+  private readonly assigned = new Set<string>();
+  readonly imports = new Map<string, ModuleRef>();
+
+  declare(name: string, init?: PyNode): void {
+    this.counts.set(name, (this.counts.get(name) ?? 0) + 1);
+    if (init !== undefined) this.inits.set(name, init);
+  }
+
+  assign(name: string): void {
+    this.assigned.add(name);
+  }
+
+  isLocal(name: string): boolean {
+    return this.counts.has(name) || this.imports.has(name);
+  }
+
+  constInit(name: string): PyNode | undefined {
+    return this.counts.get(name) === 1 && !this.assigned.has(name) && !this.imports.has(name) ? this.inits.get(name) : undefined;
+  }
+}
+
+/** Names bound by a target or parameter list. Annotations and default values are not names. */
+function boundNames(target: PyNode | undefined): string[] {
+  const names: string[] = [];
+  const stack = target === undefined ? [] : [target];
+  for (let n = stack.pop(); n !== undefined; n = stack.pop()) {
+    if (n.type === 'identifier') names.push(n.text ?? '');
+    else if (n.type !== 'attribute' && n.type !== 'subscript' && n.type !== 'call') {
+      for (const c of n.children) if (c.field !== 'type' && c.field !== 'value') stack.push(c);
+    }
+  }
+  return names;
+}
+
+/** A global (dotted; "" is the builtins namespace) or a module member. */
+type Ref =
+  | { readonly kind: 'global'; readonly name: string; readonly obfuscated: boolean }
+  | { readonly kind: 'module'; readonly module: string; readonly member: string; readonly obfuscated: boolean };
+
+const qualified = (ref: Ref): string => (ref.kind === 'global' ? ref.name : ref.member === '' ? ref.module : `${ref.module}.${ref.member}`);
+
+function isSensitive(ref: Ref): boolean {
+  if (ref.kind === 'module') return SENSITIVE_MODULES.has(moduleBase(ref.module));
+  return !ref.name.includes('.') && SENSITIVE_NAMES.has(ref.name);
+}
+
+/** The builtins namespace: `__builtins__`, the `builtins` module, `globals()`. */
+const isBuiltinsNamespace = (ref: Ref | undefined): boolean =>
+  ref !== undefined && ((ref.kind === 'global' && ref.name === '') || (ref.kind === 'module' && ref.module === 'builtins' && ref.member === ''));
+
+// --- analysis -----------------------------------------------------------------------------------
+
+class Analysis {
+  private readonly scope = new Scope();
+  private readonly memo = new Map<PyNode, Const | null>();
+  private readonly refs = new Map<PyNode, Ref | null>();
+  private readonly out = new HitCollector({ hidden: 'py.hidden-payload', undecodable: 'py.undecodable-obfuscation' });
+  private readonly source: string;
+  private network = false;
+  private write = false;
+  private dynamicExec: PyNode | undefined;
+  private chmodExec: PyNode | undefined;
+
+  constructor(source: string) {
+    this.source = source;
+  }
+
+  hit(issue: RuleIssue, n: PyNode | undefined, excerpt?: string): void {
+    if (this.out.has(issue)) return;
+    const start = n?.start ?? 0;
+    this.out.add(issue, n?.line, excerpt ?? this.source.slice(start, Math.min(n?.end ?? start, start + 160)));
+  }
+
+  result(): Hit[] {
+    return this.out.result();
+  }
+
+  run(nodes: readonly PyNode[]): void {
+    for (const n of nodes) this.collect(n);
+    for (const n of nodes) this.inspect(n);
+    if (this.network && (this.dynamicExec !== undefined || (this.write && this.chmodExec !== undefined))) {
+      this.hit('py.download-and-execute', this.dynamicExec ?? this.chmodExec);
+    }
+  }
+
+  // Pass 1: bindings and imports.
+  private collect(n: PyNode): void {
+    switch (n.type) {
+      case 'assignment': {
+        const left = field(n, 'left');
+        if (left?.type === 'identifier') this.scope.declare(left.text ?? '', field(n, 'right'));
+        else for (const name of boundNames(left)) this.scope.declare(name);
+        break;
+      }
+      case 'augmented_assignment':
+        for (const name of boundNames(field(n, 'left'))) this.scope.assign(name);
+        break;
+      case 'named_expression': {
+        const name = field(n, 'name');
+        if (name?.text !== undefined) this.scope.declare(name.text, field(n, 'value'));
+        break;
+      }
+      case 'for_statement':
+      case 'for_in_clause':
+        for (const name of boundNames(field(n, 'left'))) this.scope.declare(name);
+        break;
+      case 'as_pattern':
+        for (const name of boundNames(field(n, 'alias'))) this.scope.declare(name);
+        break;
+      case 'function_definition':
+      case 'class_definition':
+      case 'lambda': {
+        const name = field(n, 'name')?.text;
+        if (name !== undefined) this.scope.declare(name);
+        for (const p of boundNames(field(n, 'parameters'))) this.scope.declare(p);
+        break;
+      }
+      case 'global_statement':
+      case 'nonlocal_statement':
+        for (const name of boundNames(n)) this.scope.assign(name);
+        break;
+      case 'import_statement':
+        for (const item of fields(n, 'name')) {
+          if (item.type === 'aliased_import') {
+            const module = dotted(field(item, 'name'));
+            this.bindModule(field(item, 'alias')?.text, { module, member: '' });
+          } else {
+            const module = dotted(item);
+            this.bindModule(module.split('.')[0], { module: moduleBase(module), member: '' });
+          }
+          this.capability(dotted(item.type === 'aliased_import' ? field(item, 'name') : item));
+        }
+        break;
+      case 'import_from_statement': {
+        const from = field(n, 'module_name');
+        const module = from?.type === 'dotted_name' ? dotted(from) : '.';
+        this.capability(module);
+        for (const item of fields(n, 'name')) {
+          const member = dotted(item.type === 'aliased_import' ? field(item, 'name') : item);
+          const local = item.type === 'aliased_import' ? field(item, 'alias')?.text : member;
+          this.bindModule(local, { module, member });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private bindModule(local: string | undefined, ref: ModuleRef): void {
+    if (local === undefined || local === '') return;
+    this.scope.imports.set(local, ref);
+    this.scope.declare(local);
+  }
+
+  private capability(module: string): void {
+    if (NET_MODULES.has(moduleBase(module))) this.network = true;
+  }
+
+  // Pass 2: sinks, obfuscation and capabilities.
+  private inspect(n: PyNode): void {
+    switch (n.type) {
+      case 'call':
+        this.onCall(n);
+        break;
+      case 'attribute':
+      case 'subscript': {
+        const ref = this.resolve(n);
+        if (ref?.obfuscated === true && isSensitive(ref)) this.hit('py.obfuscated-name', n);
+        // T-E1: s[::-1] decodes without a call.
+        const c = n.type === 'subscript' ? this.value(n) : undefined;
+        if (c?.decoded === true && typeof c.v === 'string') this.out.payload(c.v, n.line);
+        break;
+      }
+      case 'binary_operator':
+        // XOR decoding loops: chr(ord(c) ^ key). The result cannot be folded statically (T-E1).
+        if (n.op === '^' && [field(n, 'left'), field(n, 'right')].some(isOrdCall)) this.hit('py.undecodable-obfuscation', n);
+        break;
+      case 'string':
+      case 'concatenated_string': {
+        const v = this.value(n);
+        if (typeof v?.v === 'string') this.out.encodedLiteral(v.v, n.line);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private onCall(n: PyNode): void {
+    const fn = field(n, 'function');
+    const args = field(n, 'arguments');
+    const pos = positional(args);
+    const ref = this.resolve(fn);
+    if (ref !== undefined) {
+      if (ref.obfuscated && isSensitive(ref)) this.hit('py.obfuscated-name', n);
+      const name = qualified(ref);
+      if (ref.kind === 'global' && EVAL_BUILTINS.has(name)) this.evalSink(n, pos[0] ?? keyword(args, 'source'));
+      else if (MODULE_LOADS.has(name)) this.moduleLoad(n, pos[0]);
+      else if (ref.kind === 'global' && name === 'getattr') this.getattrSink(n, pos[0], pos[1]);
+      else if (COMMAND_SINKS.has(name)) this.commandSink(n, pos[0] ?? keyword(args, 'args'));
+      else if (DESERIALIZERS.has(name) && this.value(pos[0]) === undefined) this.dynamicExec ??= n;
+      else if (name === 'open' && /[wax]/.test(asString(this.value(pos[1] ?? keyword(args, 'mode'))) ?? '')) this.write = true;
+      else if (name === 'urllib.request.urlretrieve' || name === 'urllib.urlretrieve') this.write = this.network = true;
+      else if (ref.kind === 'module') this.capability(ref.module);
+    }
+    const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
+    if (method === 'write_bytes' || method === 'write_text') this.write = true;
+    if (method === 'chmod' || method === 'fchmod' || method === 'lchmod') this.chmodSink(n, pos.at(-1) ?? keyword(args, 'mode'));
+
+    // T-E2: globals()[name](...) / __builtins__[name](...) with a name that cannot be resolved.
+    if (fn?.type === 'subscript' && isBuiltinsNamespace(this.resolve(field(fn, 'value'))) && this.value(field(fn, 'subscript')) === undefined) {
+      this.hit('py.dynamic-member-call', n);
+    }
+
+    // T-E1: a value decoded at this call (b64decode, chr, bytes.fromhex, zlib, ...).
+    const c = this.value(n);
+    if (c?.decoded === true && typeof c.v === 'string') this.out.payload(c.v, n.line);
+  }
+
+  /** eval / exec / compile (T-E2): fixed code is reviewed, code built at run time blocks. */
+  private evalSink(n: PyNode, code: PyNode | undefined): void {
+    if (code === undefined) return;
+    const c = this.value(code);
+    if (c !== undefined && isScalar(c.v)) {
+      this.hit('py.eval-literal', n);
+      if (c.decoded || c.folded) this.out.payload(String(c.v), n.line);
+      return;
+    }
+    this.hit('py.eval-dynamic', n);
+    this.dynamicExec ??= n;
+  }
+
+  /** __import__ / importlib.import_module / runpy (T-E2). */
+  private moduleLoad(n: PyNode, arg: PyNode | undefined): void {
+    if (arg === undefined) return;
+    const c = this.value(arg);
+    if (typeof c?.v === 'string') {
+      this.capability(c.v);
+      if (c.folded && SENSITIVE_MODULES.has(moduleBase(c.v))) this.hit('py.obfuscated-name', n);
+      return;
+    }
+    this.hit('py.dynamic-import', n);
+    this.dynamicExec ??= n;
+  }
+
+  /** getattr(obj, name) on a sensitive module or the builtins (T-E1, T-E2). */
+  private getattrSink(n: PyNode, obj: PyNode | undefined, name: PyNode | undefined): void {
+    if (obj === undefined || name === undefined) return;
+    const target = this.resolve(obj);
+    const risky = target !== undefined && (isBuiltinsNamespace(target) || (target.kind === 'module' && SENSITIVE_MODULES.has(moduleBase(target.module))));
+    if (!risky) return;
+    const c = this.value(name);
+    if (c === undefined) this.hit('py.dynamic-member-call', n);
+    else if (c.folded && SENSITIVE_NAMES.has(String(c.v))) this.hit('py.obfuscated-name', n);
+  }
+
+  /** os.system / subprocess: a command assembled from pieces is checked with the shell rules (T-E1, T-E4). */
+  private commandSink(n: PyNode, arg: PyNode | undefined): void {
+    const c = this.value(arg);
+    if (c === undefined || !c.folded) return;
+    const command = isScalar(c.v) ? String(c.v) : c.v.join(' ');
+    for (const h of scanShell(command)) this.hit(h.issue, n, command);
+    if (c.decoded) this.out.payload(command, n.line);
+  }
+
+  private chmodSink(n: PyNode, mode: PyNode | undefined): void {
+    if (mode === undefined || this.chmodExec !== undefined) return;
+    const bits = asNumber(this.value(mode));
+    const symbolic = EXEC_BITS.test(this.source.slice(mode.start, Math.min(mode.end, mode.start + 500)));
+    if ((bits !== undefined && (bits & 0o111) !== 0) || symbolic) this.chmodExec = n;
+  }
+
+  // --- references ---
+
+  resolve(node: PyNode | undefined, depth = 0): Ref | undefined {
+    if (node === undefined || depth > MAX_FOLD_DEPTH) return undefined;
+    const known = this.refs.get(node);
+    if (known !== undefined) return known ?? undefined;
+    this.refs.set(node, null);
+    const ref = this.computeRef(node, depth);
+    this.refs.set(node, ref ?? null);
+    return ref;
+  }
+
+  private computeRef(n: PyNode, d: number): Ref | undefined {
+    switch (n.type) {
+      case 'identifier': {
+        const name = n.text ?? '';
+        const imported = this.scope.imports.get(name);
+        if (imported !== undefined) return this.moduleRef(imported.module, imported.member, false);
+        if (this.scope.isLocal(name)) return this.resolve(this.scope.constInit(name), d + 1);
+        return { kind: 'global', name: name === '__builtins__' ? '' : name, obfuscated: false };
+      }
+      case 'attribute': {
+        const base = this.resolve(field(n, 'object'), d + 1);
+        const name = field(n, 'attribute')?.text;
+        return base === undefined || name === undefined ? undefined : this.member(base, name, false);
+      }
+      case 'subscript': {
+        // __builtins__['eval'], globals()['exec'], __builtins__.__dict__['...']
+        const base = this.resolve(field(n, 'value'), d + 1);
+        if (!isBuiltinsNamespace(base)) return undefined;
+        const key = this.value(field(n, 'subscript'));
+        return typeof key?.v === 'string' ? { kind: 'global', name: key.v, obfuscated: true } : undefined;
+      }
+      case 'call': {
+        const callee = this.resolve(field(n, 'function'), d + 1);
+        if (callee === undefined) return undefined;
+        const name = qualified(callee);
+        const pos = positional(field(n, 'arguments'));
+        if (callee.kind === 'global' && (name === 'globals' || name === 'locals' || name === 'vars')) {
+          return pos.length === 0 ? { kind: 'global', name: '', obfuscated: callee.obfuscated } : this.resolve(pos[0], d + 1);
+        }
+        if (name === '__import__' || name === 'importlib.import_module' || name === 'importlib.__import__') {
+          const module = this.value(pos[0]);
+          return typeof module?.v === 'string' ? this.moduleRef(module.v, '', callee.obfuscated || module.folded) : undefined;
+        }
+        if (callee.kind === 'global' && name === 'getattr') {
+          const base = this.resolve(pos[0], d + 1);
+          const attr = this.value(pos[1]);
+          return base === undefined || typeof attr?.v !== 'string' ? undefined : this.member(base, attr.v, attr.folded);
+        }
+        return undefined;
+      }
+      case 'parenthesized_expression':
+        return this.resolve(n.children[0], d + 1);
+      default:
+        return undefined;
+    }
+  }
+
+  private moduleRef(module: string, member: string, obfuscated: boolean): Ref {
+    if (module === 'builtins') return { kind: 'global', name: member, obfuscated };
+    return { kind: 'module', module, member, obfuscated };
+  }
+
+  private member(base: Ref, name: string, folded: boolean): Ref {
+    const obfuscated = base.obfuscated || folded;
+    if (base.kind === 'global') {
+      if (base.name === '') return { kind: 'global', name: name === '__dict__' ? '' : name, obfuscated };
+      return { kind: 'global', name: `${base.name}.${name}`, obfuscated };
+    }
+    return this.moduleRef(base.module, base.member === '' ? name : `${base.member}.${name}`, obfuscated);
+  }
+
+  // --- folding ---
+
+  value(node: PyNode | undefined, depth = 0): Const | undefined {
+    if (node === undefined || depth > MAX_FOLD_DEPTH) return undefined;
+    const known = this.memo.get(node);
+    if (known !== undefined) return known ?? undefined;
+    this.memo.set(node, null); // breaks cycles such as `a = b; b = a`
+    const result = this.compute(node, depth);
+    const ok = result !== undefined && !tooLong(result.v) ? result : undefined;
+    this.memo.set(node, ok ?? null);
+    return ok;
+  }
+
+  private compute(n: PyNode, d: number): Const | undefined {
+    switch (n.type) {
+      case 'string': {
+        const v = stringValue(n);
+        return v === undefined ? undefined : { v, decoded: false, folded: false };
+      }
+      case 'concatenated_string': {
+        let v = '';
+        for (const part of n.children) {
+          const s = part.type === 'string' ? stringValue(part) : undefined;
+          if (s === undefined) return undefined;
+          v += s;
+        }
+        return { v, decoded: false, folded: false };
+      }
+      case 'integer': {
+        const v = integerValue(n.text ?? '');
+        return v === undefined ? undefined : { v, decoded: false, folded: false };
+      }
+      case 'unary_operator': {
+        const a = asNumber(this.value(field(n, 'argument'), d + 1));
+        if (a === undefined) return undefined;
+        const v = n.op === '-' ? -a : n.op === '+' ? a : n.op === '~' ? ~a : undefined;
+        return v === undefined ? undefined : { v, decoded: false, folded: true };
+      }
+      case 'binary_operator':
+        return this.binary(n, d);
+      case 'parenthesized_expression':
+        return this.value(n.children[0], d + 1);
+      case 'identifier': {
+        const c = this.value(this.scope.constInit(n.text ?? ''), d + 1);
+        return c === undefined ? undefined : { ...c, folded: true };
+      }
+      case 'list':
+      case 'tuple': {
+        const out: Scalar[] = [];
+        let decoded = false;
+        let folded = false;
+        for (const e of n.children) {
+          if (e.type === 'comment') continue;
+          const c = this.value(e, d + 1);
+          if (c === undefined || !isScalar(c.v)) return undefined;
+          out.push(c.v);
+          decoded ||= c.decoded;
+          folded ||= c.folded;
+        }
+        return { v: out, decoded, folded };
+      }
+      case 'subscript':
+        return this.subscript(n, d);
+      case 'call':
+        return this.call(n, d);
+      default:
+        return undefined;
+    }
+  }
+
+  private binary(n: PyNode, d: number): Const | undefined {
+    const a = this.value(field(n, 'left'), d + 1);
+    const b = a === undefined ? undefined : this.value(field(n, 'right'), d + 1);
+    if (a === undefined || b === undefined) return undefined;
+    const decoded = a.decoded || b.decoded;
+    const op = n.op ?? '';
+    if (typeof a.v === 'string' && typeof b.v === 'string' && op === '+') return { v: a.v + b.v, decoded, folded: true };
+    if (op === '*' && (typeof a.v === 'string' || typeof b.v === 'string')) {
+      const [s, k] = typeof a.v === 'string' ? [a.v, b.v] : [b.v, a.v];
+      if (typeof s !== 'string' || typeof k !== 'number' || !Number.isInteger(k) || k < 0 || k * s.length > MAX_STRING) return undefined;
+      return { v: s.repeat(k), decoded, folded: true };
+    }
+    if (Array.isArray(a.v) && Array.isArray(b.v) && op === '+') return { v: [...(a.v as Scalar[]), ...(b.v as Scalar[])], decoded, folded: true };
+    if (typeof a.v !== 'number' || typeof b.v !== 'number') return undefined;
+    const v = numeric(op, a.v, b.v);
+    return v === undefined ? undefined : { v, decoded, folded: true };
+  }
+
+  private subscript(n: PyNode, d: number): Const | undefined {
+    const target = this.value(field(n, 'value'), d + 1);
+    const index = field(n, 'subscript');
+    if (target === undefined || typeof target.v === 'number' || index === undefined) return undefined;
+    const seq = target.v;
+    if (index.type === 'slice') {
+      const m = /^\s*(-?\d+)?\s*:\s*(-?\d+)?\s*(?::\s*(-?\d+)?\s*)?$/.exec(index.text ?? '');
+      if (m === null) return undefined;
+      const step = m[3] === undefined ? 1 : Number(m[3]);
+      if (step === -1 && m[1] === undefined && m[2] === undefined) {
+        const v = typeof seq === 'string' ? [...seq].reverse().join('') : [...seq].reverse();
+        return { v, decoded: true, folded: true };
+      }
+      if (step !== 1) return undefined;
+      const from = m[1] === undefined ? undefined : Number(m[1]);
+      const to = m[2] === undefined ? undefined : Number(m[2]);
+      return { v: seq.slice(from, to), decoded: target.decoded, folded: true };
+    }
+    const i = asNumber(this.value(index, d + 1));
+    if (i === undefined || !Number.isInteger(i)) return undefined;
+    const v = seq.at(i);
+    return v === undefined ? undefined : { v, decoded: target.decoded, folded: true };
+  }
+
+  private call(n: PyNode, d: number): Const | undefined {
+    const fn = field(n, 'function');
+    const args = field(n, 'arguments');
+    const pos = positional(args);
+    const arg = (i: number): Const | undefined => this.value(pos[i], d + 1);
+    const ref = this.resolve(fn);
+    const name = ref === undefined ? undefined : qualified(ref);
+
+    if (ref?.kind === 'global') {
+      switch (name) {
+        case 'chr': {
+          const c = asNumber(arg(0));
+          return c !== undefined && Number.isInteger(c) && c >= 0 && c <= 0x10ffff ? { v: String.fromCodePoint(c), decoded: true, folded: true } : undefined;
+        }
+        case 'str': {
+          const s = asString(arg(0));
+          return s === undefined || pos.length > 1 ? undefined : { v: s, decoded: arg(0)?.decoded ?? false, folded: true };
+        }
+        case 'bytes':
+        case 'bytearray': {
+          const list = arg(0)?.v;
+          if (!Array.isArray(list)) return undefined;
+          const codes = list as Scalar[];
+          if (codes.some((x) => typeof x !== 'number' || x < 0 || x > 255)) return undefined;
+          return { v: String.fromCharCode(...(codes as number[])), decoded: true, folded: true };
+        }
+        case 'reversed': {
+          const v = arg(0)?.v;
+          if (v === undefined || typeof v === 'number') return undefined;
+          return { v: typeof v === 'string' ? [...v].reverse() : [...v].reverse(), decoded: true, folded: true };
+        }
+        case 'list': {
+          const v = arg(0)?.v;
+          return typeof v === 'string' ? { v: [...v], decoded: arg(0)?.decoded ?? false, folded: true } : undefined;
+        }
+        case 'int': {
+          const s = asString(arg(0));
+          const base = pos.length > 1 ? asNumber(arg(1)) : 10;
+          if (s === undefined || base === undefined) return undefined;
+          const v = Number.parseInt(s.replace(/^0[xob]/i, ''), base);
+          return Number.isSafeInteger(v) ? { v, decoded: false, folded: true } : undefined;
+        }
+        default:
+          break;
+      }
+    }
+    const decoder = name === undefined ? undefined : DECODERS[name];
+    if (decoder !== undefined) {
+      const s = asString(arg(0));
+      const v = s === undefined ? undefined : decoder(s, asString(arg(1)) ?? asString(this.value(keyword(args, 'encoding'), d + 1)));
+      return v === undefined ? undefined : { v, decoded: true, folded: true };
+    }
+
+    // Methods on folded strings: sep.join(...), b.decode(), s.replace(...), ...
+    if (fn?.type !== 'attribute') return undefined;
+    const method = field(fn, 'attribute')?.text;
+    const target = this.value(field(fn, 'object'), d + 1);
+    if (target === undefined || typeof target.v !== 'string' || method === undefined) return undefined;
+    const s = target.v;
+    const out = (v: Value | undefined, decoded = target.decoded): Const | undefined =>
+      v === undefined ? undefined : { v, decoded, folded: true };
+    switch (method) {
+      case 'join': {
+        const items = arg(0);
+        if (items === undefined) return undefined;
+        const list = typeof items.v === 'string' ? [...items.v] : Array.isArray(items.v) ? (items.v as Scalar[]) : undefined;
+        if (list === undefined || list.some((x) => typeof x !== 'string')) return undefined;
+        return out(list.join(s), target.decoded || items.decoded);
+      }
+      case 'decode': {
+        const enc = (asString(arg(0)) ?? 'utf-8').toLowerCase().replace(/[-_]/g, '');
+        if (enc === 'utf8') return out(Buffer.from(s, 'latin1').toString('utf8'));
+        return enc === 'latin1' || enc === 'ascii' || enc === 'iso88591' ? out(s) : undefined;
+      }
+      case 'encode':
+        return out(Buffer.from(s, 'utf8').toString('latin1'));
+      case 'replace': {
+        const from = asString(arg(0));
+        const to = asString(arg(1));
+        return from === undefined || to === undefined || from === '' || pos.length > 2 ? undefined : out(s.split(from).join(to));
+      }
+      case 'upper':
+        return out(s.toUpperCase());
+      case 'lower':
+        return out(s.toLowerCase());
+      case 'strip':
+        return pos.length === 0 ? out(s.trim()) : undefined;
+      case 'split': {
+        if (pos.length === 0) return out(s.split(/\s+/).filter((x) => x !== ''));
+        const sep = asString(arg(0));
+        return sep === undefined || sep === '' ? undefined : out(s.split(sep));
+      }
+      default:
+        return undefined;
+    }
+  }
+}
+
+const isOrdCall = (n: PyNode | undefined): boolean => n?.type === 'call' && field(n, 'function')?.text === 'ord';
+
+/** Analyzes one file with a loaded parser. Never executes it. */
+export function analyzePythonWith(parser: Parser, source: string, maxAstDepth: number): Hit[] {
+  const tree = parser.parse(source);
+  if (tree === null) return [{ issue: 'py.parse-error' }];
+  try {
+    const built = buildTree(tree, source, maxAstDepth);
+    const analysis = new Analysis(source);
+    if (built.errorLine !== undefined) analysis.hit('py.parse-error', { ...built.root, line: built.errorLine }, '');
+    if (built.tooDeep !== undefined) analysis.hit('py.too-deep', built.tooDeep);
+    try {
+      analysis.run(built.nodes);
+    } catch (e) {
+      if (!(e instanceof RangeError)) throw e;
+      analysis.hit('py.too-deep', undefined, '');
+    }
+    return analysis.result();
+  } finally {
+    tree.delete();
+  }
+}
+
+export async function analyzePython(source: string, maxAstDepth: number): Promise<Hit[]> {
+  return analyzePythonWith(await pythonParser(), source, maxAstDepth);
+}

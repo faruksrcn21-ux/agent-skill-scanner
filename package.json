@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@babel/parser": "8.1.5",
+    "web-tree-sitter": "0.27.2",
     "yaml": "2.9.1"
   }
 }

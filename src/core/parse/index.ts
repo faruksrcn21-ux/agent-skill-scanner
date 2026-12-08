@@ -44,6 +44,7 @@ const FAILURE_FINDINGS: Readonly<Record<ParseFailure, readonly [ThreatId, string
   timeout: ['T-B6', 'Parsing exceeded the time budget; the parser was stopped.'],
   'budget-exhausted': ['T-B6', 'The scan time budget ran out before this file was parsed.'],
   crash: ['T-A5', 'The isolated parser crashed or ran out of memory; the file was not analyzed.'],
+  integrity: ['T-H1', 'A bundled parser component failed its integrity check; the file was not analyzed.'],
 });
 
 /** Every parse failure is INCOMPLETE: the file was not analyzed (T-G6). */

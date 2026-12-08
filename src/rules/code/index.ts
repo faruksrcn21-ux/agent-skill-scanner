@@ -1,15 +1,17 @@
-// Runs the JS analysis in an isolated worker (T-A5, T-B6) and checks every reply on this side: only
-// known issue codes, positive line numbers and bounded excerpts are accepted; anything else is a crash.
+// Runs code analysis (JavaScript / TypeScript, Python) in an isolated worker (T-A5, T-B6) and checks every
+// reply on this side: only known issue codes, line numbers and bounded excerpts are accepted; anything else
+// is treated as a crash.
 import type { Deadline, Limits } from '../../core/limits/index.ts';
 import { IsolatedParser, type JsFlavor, type ParseFailure, type SafeData } from '../../core/parse/index.ts';
-import { type Hit, RULE_ISSUES, type RuleIssue } from '../sink.ts';
 import { extensionOf } from '../classify.ts';
+import { type Hit, RULE_ISSUES, type RuleIssue } from '../sink.ts';
 
-const JS_WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
+const CODE_WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url);
 const MAX_HITS = 64;
 const MAX_EXCERPT = 200;
 
-export type JsOutcome = { readonly ok: true; readonly hits: readonly Hit[] } | { readonly ok: false; readonly reason: ParseFailure };
+export type CodeLanguage = 'js' | 'python';
+export type CodeOutcome = { readonly ok: true; readonly hits: readonly Hit[] } | { readonly ok: false; readonly reason: ParseFailure };
 
 export function jsFlavor(path: string): JsFlavor {
   const ext = extensionOf(path);
@@ -37,23 +39,26 @@ export function toHits(value: SafeData): Hit[] | undefined {
   return hits;
 }
 
-export class JsAnalyzer {
+export class CodeAnalyzer {
   private readonly isolated: IsolatedParser;
   private readonly maxAstDepth: number;
 
   constructor(limits: Limits, deadline?: Deadline) {
-    this.isolated = new IsolatedParser({ ...limits, workerHeapMb: limits.jsWorkerHeapMb }, deadline, JS_WORKER_URL);
+    this.isolated = new IsolatedParser({ ...limits, workerHeapMb: limits.codeWorkerHeapMb, parseTimeoutMs: limits.codeTimeoutMs }, deadline, CODE_WORKER_URL);
     this.maxAstDepth = limits.maxAstDepth;
   }
 
-  async analyze(text: string, path: string): Promise<JsOutcome> {
-    const outcome = await this.isolated.run({ kind: 'js', text, flavor: jsFlavor(path), maxAstDepth: this.maxAstDepth });
+  async analyze(text: string, path: string, language: CodeLanguage): Promise<CodeOutcome> {
+    const maxAstDepth = this.maxAstDepth;
+    const outcome = await this.isolated.run(
+      language === 'js' ? { kind: 'js', text, flavor: jsFlavor(path), maxAstDepth } : { kind: 'python', text, maxAstDepth },
+    );
     if (!outcome.ok) return outcome;
     const hits = toHits(outcome.value);
     return hits === undefined ? { ok: false, reason: 'crash' } : { ok: true, hits };
   }
 
-  /** Self-check: environment variables visible inside the JS worker (expected: 0). */
+  /** Self-check: environment variables visible inside the code worker (expected: 0). */
   async probeWorkerEnv(): Promise<number> {
     const outcome = await this.isolated.run({ kind: 'probe-env' });
     return outcome.ok && typeof outcome.value === 'number' ? outcome.value : -1;

@@ -7,7 +7,6 @@ export const RULE_ISSUES = {
   'file.unknown-binary': ['T-E3', 'review', 'File is binary data of an unknown type.'],
   'file.extension-mismatch': ['T-E3', 'review', 'File content does not match its extension.'],
   'file.minified-code': ['T-E3', 'review', 'File is minified; code review by a human is impractical.'],
-  'file.unanalyzed-code': ['T-G6', 'incomplete', 'No analyzer is available yet for this code file; it was not analyzed.'],
 
   // Unicode tricks (T-E6).
   'text.unicode-tags': ['T-E6', 'block', 'Invisible Unicode tag characters (hidden text that agents can read).'],
@@ -48,6 +47,18 @@ export const RULE_ISSUES = {
   'js.download-and-execute': ['T-E5', 'block', 'Code both reaches the network and executes processes or dynamic code (staged loading).'],
   'js.parse-error': ['T-G6', 'incomplete', 'JavaScript / TypeScript could not be parsed completely; analysis is incomplete.'],
   'js.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
+
+  // Python and notebooks (T-E1, T-E2, T-E5).
+  'py.eval-dynamic': ['T-E2', 'block', 'Evaluates code built at run time (eval, exec, compile).'],
+  'py.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
+  'py.dynamic-import': ['T-E2', 'review', 'Imports a module whose name is not known statically (__import__, importlib, runpy).'],
+  'py.dynamic-member-call': ['T-E2', 'review', 'Looks up a function on a sensitive module or the builtins by a computed name.'],
+  'py.obfuscated-name': ['T-E1', 'block', 'Builds the name of a sensitive API or module from pieces to hide it.'],
+  'py.hidden-payload': ['T-E1', 'block', 'Encoded data decodes to commands, code or URLs.'],
+  'py.undecodable-obfuscation': ['T-E1', 'review', 'Builds strings from character codes or encodings that cannot be resolved statically.'],
+  'py.download-and-execute': ['T-E5', 'block', 'Code reaches the network and runs code not fixed in the file, or makes a written file executable.'],
+  'py.parse-error': ['T-G6', 'incomplete', 'Python could not be parsed completely (syntax errors or Python 2); analysis is incomplete.'],
+  'py.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
 
   // Orchestration.
   'rules.budget-exhausted': ['T-B6', 'incomplete', 'The scan time budget ran out; remaining files were not analyzed.'],

@@ -11,7 +11,7 @@ export const PARSER_WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './wo
 
 const FAILURES: ReadonlySet<unknown> = new Set<ParseFailure>([
   'syntax', 'forbidden-key', 'duplicate-key', 'unsupported-key', 'unsupported-tag',
-  'too-deep', 'too-many-nodes', 'too-large', 'timeout', 'budget-exhausted', 'crash',
+  'too-deep', 'too-many-nodes', 'too-large', 'timeout', 'budget-exhausted', 'crash', 'integrity',
 ]);
 
 const fail = (reason: ParseFailure): ParseOutcome => Object.freeze({ ok: false as const, reason });
