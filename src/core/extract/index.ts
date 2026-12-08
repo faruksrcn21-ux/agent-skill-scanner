@@ -1,0 +1,87 @@
+// Safe archive extraction into memory (T-B1–B3, T-C1–C5, T-E3, T-G6).
+//
+// Nothing is written to disk: zip slip and link tricks cannot touch the file system, and later
+// analysis reads the same bytes that were checked here (T-C7). Scanned content never throws out
+// of this module: every error becomes an INCOMPLETE finding.
+import { gunzipSync } from 'node:zlib';
+import type { Limits } from '../limits/index.js';
+import { DEFAULT_LIMITS } from '../limits/index.js';
+import type { Finding } from '../types.js';
+import { ExtractContext, type ExtractedFile, isOutputTooLarge, zlibCap } from './context.js';
+import { sniff } from './format.js';
+import { looksLikeTar } from './tar-header.js';
+import { readTar } from './tar.js';
+import { readZip } from './zip.js';
+
+export type { ExtractedFile } from './context.js';
+
+export type ArchiveFormat = 'zip' | 'tar' | 'tar+gzip';
+
+export interface ExtractResult {
+  /** Detected from magic bytes; null when the input was not recognized or could not be opened. */
+  readonly format: ArchiveFormat | null;
+  /** Extracted regular files, in archive order. Duplicates are kept: every copy is analyzed. */
+  readonly files: readonly ExtractedFile[];
+  readonly findings: readonly Finding[];
+  /** False when any part of the input was not analyzed (fail closed, T-G6). */
+  readonly complete: boolean;
+}
+
+/** T-B3: gunzip with a hard output cap derived from the ratio and total-size limits. */
+function gunzipBounded(input: Uint8Array, ctx: ExtractContext): Uint8Array | null {
+  const { limits } = ctx;
+  const ratioCap = Math.max(limits.ratioFloorBytes, input.length * limits.maxCompressionRatio);
+  try {
+    return gunzipSync(input, { maxOutputLength: zlibCap(Math.min(ratioCap, limits.maxTotalBytes)) });
+  } catch (err) {
+    if (!isOutputTooLarge(err)) ctx.report.add('corrupt');
+    else ctx.stop(ratioCap < limits.maxTotalBytes ? 'compression-ratio-exceeded' : 'total-size-exceeded');
+    return null;
+  }
+}
+
+function run(input: Uint8Array, ctx: ExtractContext): ArchiveFormat | null {
+  if (input.length > ctx.limits.maxInputBytes) {
+    ctx.report.add('input-too-large'); // T-B1
+    return null;
+  }
+  switch (sniff(input)) {
+    case 'zip':
+      readZip(input, ctx);
+      return 'zip';
+    case 'tar':
+      readTar(input, ctx);
+      return 'tar';
+    case 'gzip': {
+      const inner = gunzipBounded(input, ctx);
+      if (inner === null) return null;
+      if (!looksLikeTar(inner)) {
+        ctx.report.add('unknown-format');
+        return null;
+      }
+      readTar(inner, ctx);
+      return 'tar+gzip';
+    }
+    default:
+      ctx.report.add('unknown-format'); // T-E3
+      return null;
+  }
+}
+
+export function extractArchive(input: Uint8Array, limits: Limits = DEFAULT_LIMITS): ExtractResult {
+  const ctx = new ExtractContext(limits, input.length);
+  let format: ArchiveFormat | null = null;
+  try {
+    format = run(input, ctx);
+  } catch {
+    // T-G6: an unexpected error is never a clean result.
+    ctx.report.add('internal-error');
+    ctx.stopped = true;
+  }
+  return Object.freeze({
+    format,
+    files: Object.freeze([...ctx.files]),
+    findings: Object.freeze([...ctx.report.findings]),
+    complete: ctx.report.noIncomplete && !ctx.stopped,
+  });
+}
