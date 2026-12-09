@@ -36,8 +36,10 @@ IDs (for example `T-E15`).
 Requires Node.js 22.12 or later.
 
 ```sh
-npx agent-skill-scanner <path>
+npx @qamarlynx/agent-skill-scanner <path>
 ```
+
+Installed globally (`npm install -g @qamarlynx/agent-skill-scanner`), the command is `agent-skill-scanner`.
 
 Releases are published only from the GitHub Actions release workflow, with an npm provenance attestation that
 links each version to its commit. The package has no install scripts. To check the signatures of what you
