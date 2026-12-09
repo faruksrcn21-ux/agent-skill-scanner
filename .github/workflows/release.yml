@@ -39,8 +39,3 @@ jobs:
       - run: npm test
       - run: npm run self-scan
       - run: npm publish --provenance --access public
-        # TEMPORARY, first release only: npm accepts a trusted publisher only for a package that already exists,
-        # so v0.1.0 is published with a short-lived granular token kept in the npm-publish environment. After
-        # it is out: `npm trust github`, revoke the token on npm, delete the secret, and remove these lines.
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -201,6 +201,6 @@ Bu kutuların hepsi işaretlenmeden v0.1 yayınlanmaz.
 - [x] Hakeme hitap eden metin kuralı (T-E9) — test/rules/instructions.test.ts
 - [x] Alıntı kırpma, kontrol karakteri temizleme, sır maskeleme (T-G1, T-G2, T-G5) — test/core/sanitize, test/report
 - [x] Her iç hata → `INCOMPLETE` + çıkış kodu 3; testle zorunlu (T-G6) — test/core/verdict, test/cli, test/rules/analyze.test.ts
-- [ ] Lockfile, trusted publishing, provenance, 2FA, `SECURITY.md` (T-H1, T-H2, T-H5)
+- [x] Lockfile, trusted publishing, provenance, 2FA, `SECURITY.md` (T-H1, T-H2, T-H5) — package-lock.json, .github/workflows/release.yml (OIDC trusted publisher, `--provenance`, npm-publish environment with a required reviewer, v* tags only), npm account 2FA, package set to refuse bypass-2FA tokens, SECURITY.md
 - [x] Test örnekleri etkisizleştirilmiş (T-J2) — test/guard/defanged-fixtures.test.ts (tüm URLler example.invalid)
 - [x] Her kuralın en az bir pozitif ve bir negatif testi var — test/guard/finding-coverage.test.ts (her bulgu kodu en az bir testte); negatif testler modül testlerinde
