@@ -37,7 +37,7 @@ These must be complete and fully tested. **No Ponytail shortcuts, no `ponytail:`
 - **TDD.** A rule is not done until it has at least one positive test (detects the bad case) and one negative test (no false alarm on clean code).
 - **Superpowers vs Ponytail.** Superpowers decides the process (plan → test → implement → verify). Ponytail decides code size. If they conflict: in security-critical modules, completeness wins; everywhere else, less code wins.
 - **Before saying "done":** run `npm test` and `npm run lint` and show the result.
-- **Git:** git-guardrails is active; the user pushes manually. Use Conventional Commits and add threat IDs when relevant, e.g. `fix(extract): reject absolute paths (T-C2)`.
+- **Git:** git-guardrails is active. Claude may push to `origin` after `npm test` and `npm run lint` pass, then checks the CI run; never force-push. Use Conventional Commits and add threat IDs when relevant, e.g. `fix(extract): reject absolute paths (T-C2)`.
 
 ## Stack
 
