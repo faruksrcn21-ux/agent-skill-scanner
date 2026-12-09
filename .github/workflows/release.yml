@@ -1,10 +1,9 @@
 # T-H2: publishing to npm only from this workflow, with trusted publishing (OpenID Connect, no npm token stored
 # anywhere) and a provenance attestation that links the package to this commit and workflow.
 #
-# Locked until set up: package.json has "private": true, so npm refuses to publish. Before removing it:
-#   1. npmjs.com: turn on 2FA, create the package's trusted publisher for this repository and this workflow
-#      file (release.yml) with the environment "npm-publish".
-#   2. GitHub: create the environment "npm-publish" with required reviewers, and allow only tags v*.
+# Setup: npmjs.com has 2FA on and a trusted publisher for this repository, this workflow file (release.yml)
+# and the environment "npm-publish". GitHub's "npm-publish" environment requires a reviewer and allows only
+# tags v*.
 name: release
 
 on:
@@ -40,3 +39,8 @@ jobs:
       - run: npm test
       - run: npm run self-scan
       - run: npm publish --provenance --access public
+        # TEMPORARY, first release only: npm accepts a trusted publisher only for a package that already exists,
+        # so v0.1.0 is published with a short-lived granular token kept in the npm-publish environment. After
+        # it is out: `npm trust github`, revoke the token on npm, delete the secret, and remove these lines.
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

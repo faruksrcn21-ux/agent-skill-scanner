@@ -11,7 +11,7 @@ import type { Severity } from '../core/types.ts';
 import type { Decision, Verdict } from '../core/verdict/index.ts';
 
 export const TOOL_NAME = 'agent-skill-scanner';
-export const TOOL_VERSION = '0.0.0';
+export const TOOL_VERSION = '0.1.0';
 /** Longest location kept in a report, in code points. */
 export const LOCATION_MAX_LENGTH = 200;
 

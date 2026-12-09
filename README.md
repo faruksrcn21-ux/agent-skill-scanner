@@ -35,7 +35,15 @@ IDs (for example `T-E15`).
 
 Requires Node.js 22.12 or later.
 
-The package is not on npm yet. Until the first release, build it from source:
+```sh
+npx agent-skill-scanner <path>
+```
+
+Releases are published only from the GitHub Actions release workflow, with an npm provenance attestation that
+links each version to its commit. The package has no install scripts. To check the signatures of what you
+installed: `npm audit signatures`.
+
+From source:
 
 ```sh
 git clone https://github.com/faruksrcn21-ux/agent-skill-scanner.git
@@ -43,12 +51,6 @@ cd agent-skill-scanner
 npm ci
 npm run build
 node dist/cli/bin.js --help
-```
-
-After the first release:
-
-```sh
-npx agent-skill-scanner <path>
 ```
 
 ## Usage
