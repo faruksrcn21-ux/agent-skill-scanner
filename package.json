@@ -3,6 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "Static pre-install scanner for AI agent skills and MCP servers: compares what a package claims with what its code does.",
+  "license": "Apache-2.0",
   "keywords": [
     "agent-skills",
     "mcp",

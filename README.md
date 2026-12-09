@@ -157,3 +157,7 @@ negative test for every rule.
 
 To report a vulnerability in the scanner itself, see [SECURITY.md](SECURITY.md). Please do not open a public
 issue for it.
+
+## License
+
+[Apache License 2.0](LICENSE).
