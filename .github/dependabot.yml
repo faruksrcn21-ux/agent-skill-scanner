@@ -15,6 +15,10 @@ updates:
       # rejects APIs that Node does not have yet. Raise it together with engines, never on its own.
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # typescript-eslint accepts only TypeScript below 6.1, so a TypeScript major cannot resolve its peer
+      # dependency and every weekly run fails. Raise it by hand once typescript-eslint supports the new major.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
