@@ -37,11 +37,20 @@ IDs (for example `T-E15`).
 
 Requires Node.js 22.12 or later.
 
+> **npm availability:** the npm releases are not visible on the registry yet (a registry-side issue that is
+> being resolved). Until then, install the package file attached to the
+> [latest GitHub release](https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/latest), or build
+> from source.
+
 ```sh
+# From a GitHub release (check the SHA-256 in the release notes first)
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.2.0/qamarlynx-agent-skill-scanner-0.2.0.tgz
+
+# From npm, once available
 npx @qamarlynx/agent-skill-scanner <path>
 ```
 
-Installed globally (`npm install -g @qamarlynx/agent-skill-scanner`), the command is `agent-skill-scanner`.
+Installed globally, the command is `agent-skill-scanner`.
 
 Releases are published only from the GitHub Actions release workflow, with an npm provenance attestation that
 links each version to its commit. The package has no install scripts. To check the signatures of what you
