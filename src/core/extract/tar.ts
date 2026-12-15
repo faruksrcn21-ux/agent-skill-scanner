@@ -12,10 +12,12 @@ interface Pending {
   paxPath?: string;
   paxSize?: number;
   longName?: string;
+  /** Symlink target from pax "linkpath" or a GNU 'K' header (T-C3). */
+  linkPath?: Uint8Array;
 }
 
 const hasPending = (p: Pending): boolean =>
-  p.paxPath !== undefined || p.paxSize !== undefined || p.longName !== undefined;
+  p.paxPath !== undefined || p.paxSize !== undefined || p.longName !== undefined || p.linkPath !== undefined;
 
 function kindOf(type: string, name: string): EntryKind {
   switch (type) {
@@ -83,7 +85,10 @@ function applyMeta(type: string, data: Uint8Array, pending: Pending, ctx: Extrac
     pending.longName = decodeUndeclared(cString(data), true, report);
     return true;
   }
-  if (type === 'K') return true; // GNU long link name: link entries are never extracted (T-C3).
+  if (type === 'K') {
+    if (pending.linkPath === undefined) pending.linkPath = cString(data); // a pax linkpath wins (T-C3)
+    return true;
+  }
   const records = parsePax(data);
   if (records === null) {
     report.add('corrupt');
@@ -104,6 +109,8 @@ function applyMeta(type: string, data: Uint8Array, pending: Pending, ctx: Extrac
   }
   const path = records.get('path');
   if (path !== undefined) pending.paxPath = path;
+  const linkPath = records.get('linkpath');
+  if (linkPath !== undefined) pending.linkPath = new TextEncoder().encode(linkPath);
   const size = records.get('size');
   if (size !== undefined) {
     if (!/^\d{1,15}$/.test(size)) {
@@ -172,6 +179,7 @@ export function readTar(buf: Uint8Array, ctx: ExtractContext): void {
     // pax path wins over a GNU long name, which wins over the header name.
     const raw = pending.paxPath ?? pending.longName ?? decodeUndeclared(headerName(header), true, report);
     const size = pending.paxSize ?? headerSize;
+    const linkPath = pending.linkPath ?? cString(header.subarray(157, 257));
     pending = {};
     const kind = kindOf(type, raw);
     if (kind !== 'file' && kind !== 'unsupported' && size !== 0) {
@@ -183,13 +191,20 @@ export function readTar(buf: Uint8Array, ctx: ExtractContext): void {
       report.add('corrupt', raw);
       return;
     }
-    ctx.entry(raw, kind, () => {
-      if (size > limits.maxFileBytes) {
-        report.add('file-too-large', raw); // T-B1
-        return null;
-      }
-      return buf.subarray(dataStart, dataStart + size);
-    });
+    // T-C3: only a symlink, type 2, gets its target read; a hardlink, type 1, always blocks.
+    const target = type === '2' ? () => linkPath : undefined;
+    ctx.entry(
+      raw,
+      kind,
+      () => {
+        if (size > limits.maxFileBytes) {
+          report.add('file-too-large', raw); // T-B1
+          return null;
+        }
+        return buf.subarray(dataStart, dataStart + size);
+      },
+      target,
+    );
     pos = dataStart + roundUp(size);
   }
 }

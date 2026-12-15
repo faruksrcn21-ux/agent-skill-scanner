@@ -81,7 +81,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 |---|---|---|---|
 | T-C1 | Zip slip (`../../.bashrc`) | Her girdi yolu normalize edilir; hedef kökün dışına çıkan girdi reddedilir ve bulgu olur | v0.1 |
 | T-C2 | Mutlak yollar (`/etc/passwd`, `C:\...`) | Reddedilir ve bulgu olur | v0.1 |
-| T-C3 | Symlink / hardlink ile dışarıya erişim | Arşivlerde link girdileri açılmaz, bulgu olur. Yerel tarama yapılırken kök dışına çıkan linkler takip edilmez | v0.1 |
+| T-C3 | Symlink / hardlink ile dışarıya erişim | Arşivlerde link girdileri açılmaz, bulgu olur: paketin içinde kalan, başka bir linkin üzerinden geçmeyen göreli symlink review; dışarıya çıkabilen her symlink ve her hardlink block. Yerel tarama yapılırken kök dışına çıkan linkler takip edilmez | v0.1 |
 | T-C4 | Aygıt dosyaları, FIFO'lar | Yalnızca normal dosyalar ve klasörler işlenir | v0.1 |
 | T-C5 | Windows'a özel isimler (`CON`, `NUL`, `AUX`), `\` ayırıcıları, büyük/küçük harf çakışmaları | Bu tür isimler reddedilir ve bulgu olur | v0.1 |
 | T-C6 | Geçici dosyaların ortada kalması | `mkdtemp` ile `0700` izinli klasör; `finally` içinde silinir; çalışma klasörüne asla çıkarılmaz | v0.1 |

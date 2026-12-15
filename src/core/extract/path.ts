@@ -62,6 +62,49 @@ export function normalizeEntryPath(raw: string, report: Report): string | null {
 
 const fold = (path: string): string => path.normalize('NFC').toLowerCase();
 
+/** Longest symlink target read; a longer one is never trusted (T-C3). */
+export const MAX_LINK_TARGET = 4096;
+
+/**
+ * T-C3: the normalized path a symlink at `linkPath` points to, when it surely stays inside the package:
+ * a relative target made of leading ".." segments and then plain names, never above the archive root.
+ * Returns null for anything else (absolute, drive, backslash, "." or ".." after a name, empty segments,
+ * names Windows would trim or refuse). Links that resolve through other links are checked by the caller.
+ */
+export function internalLinkTarget(linkPath: string, target: string): string | null {
+  if (target.length === 0 || target.length > MAX_LINK_TARGET) return null;
+  const parts = target.split('/');
+  let up = 0;
+  while (parts[up] === '..') up++;
+  const names = parts.slice(up);
+  if (names.length === 0) return null;
+  for (const name of names) {
+    // The trailing-dot rule also refuses "." and "..", which may only lead.
+    if (name === '' || INVALID_CHAR.test(name) || name.includes('\\') || /[. ]$/.test(name)) return null;
+  }
+  const dir = linkPath.split('/').slice(0, -1);
+  if (up > dir.length) return null;
+  return [...dir.slice(0, dir.length - up), ...names].join('/');
+}
+
+/**
+ * Folding for link lookups. Wider than collision folding (compatibility forms, both case mappings,
+ * trailing dots and spaces), so that no file system can treat two names this keeps apart as one.
+ */
+export const linkKey = (path: string): string =>
+  path
+    .split('/')
+    .map((s) => s.normalize('NFKC').toUpperCase().toLowerCase().replace(/[. ]+$/, ''))
+    .join('/');
+
+/** True when `path`, or one of its parent folders, is one of `links` (keys from linkKey). */
+export function crossesLink(path: string, links: ReadonlySet<string>, includeSelf: boolean): boolean {
+  const parts = linkKey(path).split('/');
+  const end = includeSelf ? parts.length : parts.length - 1;
+  for (let i = 1; i <= end; i++) if (links.has(parts.slice(0, i).join('/'))) return true;
+  return false;
+}
+
 /**
  * Tracks extracted paths to detect duplicates and collisions that a case-insensitive or
  * Unicode-normalizing file system would merge (T-C5), including a file and a directory sharing a name.

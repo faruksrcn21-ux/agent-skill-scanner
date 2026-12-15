@@ -279,6 +279,7 @@ export function readLocal(target: string, limits: Limits = DEFAULT_LIMITS, probe
     ctx.report.add('internal-error'); // T-G6
     ctx.stopped = true;
   }
+  ctx.finish(); // local links have no target read and already blocked; this only keeps the contract
   return Object.freeze({
     kind,
     files: Object.freeze([...ctx.files]),

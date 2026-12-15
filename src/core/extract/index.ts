@@ -78,6 +78,12 @@ export function extractArchive(input: Uint8Array, limits: Limits = DEFAULT_LIMIT
     ctx.report.add('internal-error');
     ctx.stopped = true;
   }
+  try {
+    ctx.finish(); // T-C3: judges symlinks once every entry is known
+  } catch {
+    ctx.report.add('internal-error');
+    ctx.stopped = true;
+  }
   return Object.freeze({
     format,
     files: Object.freeze([...ctx.files]),

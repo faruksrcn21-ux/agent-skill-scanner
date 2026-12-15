@@ -4,7 +4,7 @@ import { crc32, inflateRawSync } from 'node:zlib';
 import { type EntryKind, type ExtractContext, isOutputTooLarge, zlibCap } from './context.ts';
 import { findZipEnd } from './format.ts';
 import { decodeDeclaredUtf8, decodeUndeclared } from './names.ts';
-import { normalizeEntryPath } from './path.ts';
+import { MAX_LINK_TARGET, normalizeEntryPath } from './path.ts';
 
 const SIG_LOCAL = 0x04034b50;
 const SIG_CENTRAL = 0x02014b50;
@@ -222,6 +222,8 @@ export function readZip(buf: Uint8Array, ctx: ExtractContext): void {
 
   for (const e of entries) {
     if (ctx.stopped) return;
-    ctx.entry(e.raw, e.kind, () => load(e));
+    // T-C3: a symlink's data is its target; a declared size above the cap is never inflated.
+    const target = e.kind === 'link' ? () => (e.size <= MAX_LINK_TARGET && e.compSize <= MAX_LINK_TARGET * 2 ? load(e) : null) : undefined;
+    ctx.entry(e.raw, e.kind, () => load(e), target);
   }
 }

@@ -36,6 +36,8 @@ export interface TarEntry {
   pax?: Record<string, string>;
   /** Emits a GNU 'L' long-name header before this entry. */
   gnuLongName?: string;
+  /** Emits a GNU 'K' long-link-name header before this entry. */
+  gnuLongLink?: string;
   corruptChecksum?: boolean;
 }
 
@@ -83,6 +85,10 @@ export function tar(entries: readonly TarEntry[], opts: { omitEnd?: boolean; tra
     if (e.gnuLongName !== undefined) {
       const d = enc(`${e.gnuLongName}\0`);
       parts.push(...tarRecord({ name: '././@LongLink' }, d.length, 'L', d));
+    }
+    if (e.gnuLongLink !== undefined) {
+      const d = enc(`${e.gnuLongLink}\0`);
+      parts.push(...tarRecord({ name: '././@LongLink' }, d.length, 'K', d));
     }
     if (e.pax !== undefined) {
       const d = enc(Object.entries(e.pax).map(([k, v]) => paxRecord(k, v)).join(''));
