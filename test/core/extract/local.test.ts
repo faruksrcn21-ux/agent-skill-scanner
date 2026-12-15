@@ -1,11 +1,11 @@
 // Reading a package from the local disk: a directory, an archive file or one plain file (T-B1, T-B2, T-B3,
-// T-C3, T-C4, T-E3, T-G6). Every test builds its own tree in a fresh temporary directory.
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+// T-C3, T-C4, T-C7, T-E3, T-G6). Every test builds its own tree in a fresh temporary directory.
+import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveLimits } from '../../../src/core/limits/index.ts';
-import { kindOf, readLocal, readRegularFile } from '../../../src/core/extract/local.ts';
+import { kindOf, readLocal, readRegularFile, unchangedSince } from '../../../src/core/extract/local.ts';
 import { enc, zip } from '../../helpers/archives.ts';
 
 const dirs: string[] = [];
@@ -155,12 +155,43 @@ describe('readRegularFile: the file must not change between check and read (T-C3
     expect(readRegularFile(join(root, 'd'), lstatSync(join(root, 'a.txt'), { bigint: true }), 100)).toBe('changed');
   });
 
-  it('refuses a file that grew past the limit after the check', () => {
+  it('refuses a file larger than the limit, whatever its size said', () => {
+    const root = tree({ 'a.txt': 'hello' });
+    const file = join(root, 'a.txt');
+    expect(readRegularFile(file, lstatSync(file, { bigint: true }), 3)).toBe('too-large');
+  });
+
+  it('refuses a file that grew after the check (T-C7)', () => {
     const root = tree({ 'a.txt': 'short' });
     const file = join(root, 'a.txt');
     const checked = lstatSync(file, { bigint: true });
     writeFileSync(file, 'x'.repeat(200));
-    expect(readRegularFile(file, checked, 100)).toBe('too-large');
+    expect(readRegularFile(file, checked, 100)).toBe('changed');
+  });
+
+  it('refuses a file rewritten in place after the check, same inode and size (T-C7)', () => {
+    const root = tree({ 'a.txt': 'checked' });
+    const file = join(root, 'a.txt');
+    const checked = lstatSync(file, { bigint: true });
+    writeFileSync(file, 'swapped');
+    utimesSync(file, new Date('2020-01-01'), new Date('2020-01-01')); // a different time, whatever the clock resolution
+    expect(lstatSync(file, { bigint: true }).ino).toBe(checked.ino);
+    expect(readRegularFile(file, checked, 100)).toBe('changed');
+  });
+
+  it.each([
+    ['grows', 'checked, then more'],
+    ['shrinks', 'c'],
+    ['is rewritten with the same size', 'swapped'],
+  ])('refuses a file that %s while it is open (T-C7)', (_name, content) => {
+    const root = tree({ 'a.txt': 'checked' });
+    const file = join(root, 'a.txt');
+    const checked = lstatSync(file, { bigint: true });
+    const rewrite = (): void => {
+      writeFileSync(file, content);
+      utimesSync(file, new Date('2020-01-01'), new Date('2020-01-01'));
+    };
+    expect(readRegularFile(file, checked, 100, false, rewrite)).toBe('changed');
   });
 
   it('reports a file that disappeared as unreadable', () => {
@@ -169,6 +200,110 @@ describe('readRegularFile: the file must not change between check and read (T-C3
     const checked = lstatSync(file, { bigint: true });
     rmSync(file);
     expect(readRegularFile(file, checked, 100)).toBe('unreadable');
+  });
+});
+
+describe('unchangedSince: size and change times (T-C7)', () => {
+  const st = (size: bigint, mtimeNs: bigint, ctimeNs: bigint) => ({ size, mtimeNs, ctimeNs });
+  it('accepts the same size and times', () => expect(unchangedSince(st(5n, 1n, 2n), st(5n, 1n, 2n))).toBe(true));
+  it.each([
+    ['size', st(6n, 1n, 2n)],
+    ['modification time', st(5n, 9n, 2n)],
+    ['change time', st(5n, 1n, 9n)],
+  ])('refuses a different %s', (_name, after) => expect(unchangedSince(st(5n, 1n, 2n), after)).toBe(false));
+});
+
+describe('readLocal: directories swapped during the walk (T-C3, T-C7)', () => {
+  /** A package with sub/a.txt, and an outside tree with the same names; the probe swaps sub for a link to it. */
+  function swapSetup(): { root: string; outside: string; swap: () => void } {
+    const outside = tree({ 'a.txt': 'OUTSIDE', 'inner/b.txt': 'OUTSIDE' });
+    const root = tree({ 'sub/a.txt': 'inside', 'sub/inner/b.txt': 'inside' });
+    const swap = (): void => {
+      renameSync(join(root, 'sub'), join(root, 'moved'));
+      symlinkSync(outside, join(root, 'sub'), 'junction');
+    };
+    return { root, outside, swap };
+  }
+  const contents = (r: { files: readonly { data: Uint8Array }[] }): string[] => r.files.map((f) => new TextDecoder().decode(f.data));
+
+  it('refuses a file reached through a directory swapped before the file was checked', () => {
+    const { root, swap } = swapSetup();
+    const stages: string[] = [];
+    const r = readLocal(root, undefined, (rel, stage) => {
+      stages.push(`${stage}:${rel}`);
+      if (rel === 'sub/a.txt' && stage === 'check') swap();
+    });
+    expect(contents(r)).not.toContain('OUTSIDE');
+    expect(stages).not.toContain('read:sub/a.txt'); // never opened through the link
+    expect(r.findings).toEqual([expect.objectContaining({ code: 'extract.changed-during-read', untrustedLocation: 'sub' })]);
+    expect(r.complete).toBe(false);
+  });
+
+  it('refuses a directory swapped for a link to an empty directory, which would hide its files', () => {
+    const empty = tree({});
+    const root = tree({ 'sub/a.txt': 'inside' });
+    const r = readLocal(root, undefined, (rel, stage) => {
+      if (rel === 'sub' && stage === 'read') {
+        renameSync(join(root, 'sub'), join(root, 'moved'));
+        symlinkSync(empty, join(root, 'sub'), 'junction');
+      }
+    });
+    expect(r.findings).toEqual([expect.objectContaining({ code: 'extract.changed-during-read', untrustedLocation: 'sub' })]);
+    expect(r.complete).toBe(false);
+  });
+
+  it('refuses a directory swapped between its check and its listing', () => {
+    const { root, swap } = swapSetup();
+    const r = readLocal(root, undefined, (rel, stage) => {
+      if (rel === 'sub' && stage === 'read') swap();
+    });
+    expect(contents(r)).not.toContain('OUTSIDE');
+    expect(r.findings).toContainEqual(expect.objectContaining({ code: 'extract.changed-during-read', untrustedLocation: 'sub' }));
+  });
+
+  it('refuses a subdirectory reached through a swapped parent', () => {
+    const { root, swap } = swapSetup();
+    const r = readLocal(root, undefined, (rel, stage) => {
+      if (rel === 'sub/inner' && stage === 'check') swap();
+    });
+    expect(contents(r)).not.toContain('OUTSIDE');
+    expect(codes(r)).toContain('extract.changed-during-read');
+  });
+
+  it('refuses a target directory swapped after it was checked', () => {
+    const outside = tree({ 'a.txt': 'OUTSIDE' });
+    const parent = tree({ 'pkg/a.txt': 'inside' });
+    const root = join(parent, 'pkg');
+    const r = readLocal(root, undefined, (rel, stage) => {
+      if (rel === '' && stage === 'read') {
+        renameSync(root, join(parent, 'moved'));
+        symlinkSync(outside, root, 'junction');
+      }
+    });
+    expect(contents(r)).not.toContain('OUTSIDE');
+    expect(codes(r)).toContain('extract.changed-during-read');
+    expect(r.complete).toBe(false);
+  });
+
+  it('refuses a directory reached through a link, even a link to the same directory', () => {
+    const root = tree({ 'sub/a.txt': 'inside' });
+    const r = readLocal(root, undefined, (rel, stage) => {
+      if (rel === 'sub/a.txt' && stage === 'read') {
+        renameSync(join(root, 'sub'), join(root, 'moved'));
+        symlinkSync(join(root, 'moved'), join(root, 'sub'), 'junction');
+      }
+    });
+    expect(paths(r)).toEqual([]);
+    expect(r.findings).toEqual([expect.objectContaining({ code: 'extract.changed-during-read', untrustedLocation: 'sub' })]);
+  });
+
+  it('reads an untouched tree completely while the probe watches', () => {
+    const { root } = swapSetup();
+    const seen: string[] = [];
+    const r = readLocal(root, undefined, (rel, stage) => seen.push(`${stage}:${rel}`));
+    expect(contents(r)).toEqual(['inside', 'inside']);
+    expect(r).toMatchObject({ findings: [], complete: true });
+    expect(seen).toEqual(['read:', 'check:sub', 'read:sub', 'check:sub/a.txt', 'read:sub/a.txt', 'check:sub/inner', 'read:sub/inner', 'check:sub/inner/b.txt', 'read:sub/inner/b.txt']);
   });
 });
 
