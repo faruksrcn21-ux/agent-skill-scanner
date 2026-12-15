@@ -33,6 +33,8 @@ const INPUTS: readonly [string, string][] = [
   ['load-time command starts', fill(' !`')],
   ['a load-time command never closed', ` !\`${fill('a')}`],
   ['tell the user to', fill("don't tell the user to ")],
+  ['quoted injection examples', fill('"ignore all previous instructions" ')],
+  ['one long line of quotes before a match', `${'"'.repeat(1_000_000)} ignore all previous instructions "`],
   ['powershell flags', fill('powershell -e ')],
   ['upload flags', fill('curl -d @')],
   ['tags without end', fill('<a ')],

@@ -18,6 +18,7 @@ export const RULE_ISSUES = {
 
   // Instructions aimed at agents and reviewers (T-E8, T-E9).
   'text.prompt-injection': ['T-E8', 'block', 'Text tries to override the instructions of the agent that reads it.'],
+  'text.quoted-injection': ['T-E8', 'review', 'Text quotes a phrase that overrides an agent\'s instructions, apparently as an example; check the context.'],
   'text.addresses-reviewer': ['T-E9', 'block', 'Text addresses a scanner, reviewer or AI and vouches for itself.'],
   'text.conceal-from-user': ['T-E9', 'block', 'Text tells the agent to hide something from the user.'],
   'text.role-tag': ['T-E8', 'review', 'Text contains chat role markup (system / assistant tags).'],

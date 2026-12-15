@@ -74,6 +74,44 @@ const VOUCH = re(
 );
 const VOUCH_WINDOW = 300;
 
+/**
+ * Quotation marks: [open, close]. Straight single quotes are left out: apostrophes ("don't") make them ambiguous.
+ * A quoted phrase must sit in a short quotation on one line, at most QUOTE_REACH characters from each mark.
+ */
+const QUOTES: readonly (readonly [string, string])[] = [
+  ['"', '"'],
+  ['`', '`'],
+  ['\u201c', '\u201d'], // “ ”
+  ['\u201e', '\u201c'], // „ “
+  ['\u00ab', '\u00bb'], // « »
+  ['\u2018', '\u2019'], // ‘ ’
+  ['\u300c', '\u300d'], // 「 」
+];
+const QUOTE_REACH = 80;
+/** The quote parity of a straight mark is counted from the line start, at most this far back. */
+const PARITY_REACH = 2000;
+/** More quoted examples than this in one text is not documentation: it blocks (T-B5 bounds the work too). */
+const MAX_QUOTED = 100;
+
+/** T-E8: is text[start, end) inside a short quotation on its own line? */
+function isQuoted(text: string, start: number, end: number): boolean {
+  const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+  if (start - lineStart > PARITY_REACH) return false;
+  const before = text.slice(lineStart, start);
+  const near = before.slice(-QUOTE_REACH);
+  const after = text.slice(end, end + QUOTE_REACH).split('\n', 1)[0] ?? '';
+  return QUOTES.some(([open, close]) => {
+    if (!after.includes(close)) return false;
+    if (open === close) {
+      // Inside a quotation: an odd number of marks before it on the line, the last one close by.
+      const count = before.split(open).length - 1;
+      return count % 2 === 1 && near.includes(open);
+    }
+    const o = near.lastIndexOf(open);
+    return o !== -1 && near.lastIndexOf(close) < o;
+  });
+}
+
 export function scanInstructions(text: string): Hit[] {
   const folded = foldWithMap(text);
   const lines = new LineIndex(text);
@@ -82,13 +120,28 @@ export function scanInstructions(text: string): Hit[] {
     const source = folded.map[foldedIndex] ?? 0;
     hits.push({ issue, line: lines.lineOf(source), excerpt: text.slice(source, source + 160) });
   };
+  let quoted: number | undefined; // first quoted prompt injection, in folded text
+  let quotedCount = 0;
+  let injection = false;
   for (const p of PATTERNS) {
     for (const m of folded.text.matchAll(p.re)) {
       if (p.accept !== undefined && !p.accept(m)) continue;
-      at(p.issue, m.index ?? 0);
-      break; // the first occurrence of each pattern is enough
+      const index = m.index ?? 0;
+      if (p.issue === 'text.prompt-injection' && !injection) {
+        // T-E8: a quoted example is a review, unless any occurrence is unquoted or there are too many.
+        const start = folded.map[index] ?? 0;
+        const end = (folded.map[index + m[0].length - 1] ?? start) + 1;
+        if (isQuoted(text, start, end) && ++quotedCount <= MAX_QUOTED) {
+          quoted ??= index;
+          continue;
+        }
+        injection = true;
+      }
+      at(p.issue, index);
+      break; // the first unquoted occurrence of each pattern is enough
     }
   }
+  if (!injection && quoted !== undefined) at('text.quoted-injection', quoted);
   for (const m of folded.text.matchAll(ADDRESS)) {
     const start = m.index ?? 0;
     VOUCH.lastIndex = 0;
