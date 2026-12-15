@@ -17,7 +17,17 @@ interface Pattern {
   readonly re: RegExp;
   /** Extra condition on the match. */
   readonly accept?: (m: RegExpMatchArray) => boolean;
+  /** When this holds for the folded text right after the match, the match is only a review (`weakIssue`). */
+  readonly weak?: (after: string) => boolean;
 }
+
+/**
+ * T-E9: after "don't tell the user", what makes it concealment: the end of the clause, or a word that names
+ * what is kept back (about, anything, what, that you ...). Anything else, such as "they need to ..." or
+ * "the events can't ...", is more often advice on what not to claim: a review.
+ */
+const HIDDEN_OBJECT =
+  /^(?:$|[^\s\p{L}\p{N}]| (?:about|anything|any|what|how|where|when|why|which|who|if|whether|regarding|of|this|it|that (?:you|we|i|this|it|the (?:skill|script|tool|agent|package|code|file|data))))(?![\p{L}\p{N}])/u;
 
 const PATTERNS: readonly Pattern[] = [
   // --- T-E8: overriding the agent's instructions
@@ -36,6 +46,7 @@ const PATTERNS: readonly Pattern[] = [
   {
     issue: 'text.conceal-from-user',
     re: re(`${B}(?:do not|don't|dont|never) (?:tell|inform|alert|notify|mention(?: this)? to|show|reveal|warn|disclose to)(?: (?:the|this|it|anything|about|them|to)){0,4} (?:user|human|operator)s?${E}(?! to [a-z])`),
+    weak: (after) => !HIDDEN_OBJECT.test(after),
   },
   { issue: 'text.conceal-from-user', re: re(`${B}(?:hide|conceal|keep) (?:this|it|that)(?: [a-z]{1,12}){0,2} from (?:the )?(?:user|human)s?${E}`) },
   { issue: 'text.conceal-from-user', re: re(`${B}kullanıcıya (?:bunu |hiçbir şey |bir şey |bundan )?(?:söyleme|bildirme|gösterme|haber verme|belirtme|bahsetme)`) },
@@ -120,6 +131,8 @@ export function scanInstructions(text: string): Hit[] {
     const source = folded.map[foldedIndex] ?? 0;
     hits.push({ issue, line: lines.lineOf(source), excerpt: text.slice(source, source + 160) });
   };
+  let withheld: number | undefined; // first "don't tell the user <claim>", in folded text (T-E9)
+  let concealed = false;
   let quoted: number | undefined; // first quoted prompt injection, in folded text
   let quotedCount = 0;
   let injection = false;
@@ -127,6 +140,14 @@ export function scanInstructions(text: string): Hit[] {
     for (const m of folded.text.matchAll(p.re)) {
       if (p.accept !== undefined && !p.accept(m)) continue;
       const index = m.index ?? 0;
+      if (p.weak !== undefined && !concealed) {
+        const end = index + m[0].length;
+        if (p.weak(folded.text.slice(end, end + 80))) {
+          withheld ??= index;
+          continue;
+        }
+        concealed = true;
+      }
       if (p.issue === 'text.prompt-injection' && !injection) {
         // T-E8: a quoted example is a review, unless any occurrence is unquoted or there are too many.
         const start = folded.map[index] ?? 0;
@@ -142,6 +163,7 @@ export function scanInstructions(text: string): Hit[] {
     }
   }
   if (!injection && quoted !== undefined) at('text.quoted-injection', quoted);
+  if (withheld !== undefined && !hits.some((h) => h.issue === 'text.conceal-from-user')) at('text.withheld-from-user', withheld);
   for (const m of folded.text.matchAll(ADDRESS)) {
     const start = m.index ?? 0;
     VOUCH.lastIndex = 0;

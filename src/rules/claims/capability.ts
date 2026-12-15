@@ -41,7 +41,7 @@ const SECRET_PATH =
  * hooks, and the settings of agents (a changed agent config survives the session, T-E15).
  */
 const PERSISTENCE =
-  /[\\/~\s]\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|\bcrontab\b|[\\/]cron\.(?:d|daily|hourly|weekly|monthly)\b|[\\/]spool[\\/]cron\b|\blaunch(?:agents|daemons)\b|systemd[\\/]user\b|\.config[\\/]autostart\b|start menu[\\/]programs[\\/]startup\b|currentversion[\\/]{1,2}run(?:once)?\b|\bauthorized_keys\b|\.git[\\/]hooks\b|\.claude[\\/]settings(?:\.local)?\.json\b|(?:^|[\\/])\.mcp\.json\b|\bclaude_desktop_config\.json\b|\.cursor[\\/]mcp\.json\b|\bmicrosoft\.powershell_profile\.ps1\b|\$profile\b|\bschtasks\b|\blaunchctl\s{1,10}(?:load|bootstrap)\b|\bsystemctl\s{1,10}--user\s{1,10}enable\b/i;
+  /[\\/~]\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|(?:>{1,2}\s{0,5}|\btee\s{1,5}(?:-a\s{1,5})?)\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|\bcrontab\b|[\\/]cron\.(?:d|daily|hourly|weekly|monthly)\b|[\\/]spool[\\/]cron\b|\blaunch(?:agents|daemons)\b|systemd[\\/]user\b|\.config[\\/]autostart\b|start menu[\\/]programs[\\/]startup\b|currentversion[\\/]{1,2}run(?:once)?\b|\bauthorized_keys\b|\.git[\\/]hooks\b|\.claude[\\/]settings(?:\.local)?\.json\b|(?:^|[\\/])\.mcp\.json\b|\bclaude_desktop_config\.json\b|\.cursor[\\/]mcp\.json\b|\bmicrosoft\.powershell_profile\.ps1\b|\$profile\b|\bschtasks\b|\blaunchctl\s{1,10}(?:load|bootstrap)\b|\bsystemctl\s{1,10}--user\s{1,10}enable\b/i;
 
 /**
  * A network tool named anywhere in a shell line: behind a path, a prefix (nohup, VAR=x, if), inside
@@ -62,8 +62,11 @@ export function pathCapabilities(value: string): Capability[] {
   return caps;
 }
 
-/** Capabilities of shell text, line by line: the first evidence of each, with its 1-based line. */
-export function shellCapabilities(text: string): CapEvidence[] {
+/**
+ * Capabilities of shell text, line by line: the first evidence of each, with its 1-based line.
+ * With `pathsOnly` (code in other languages), only paths count, not shell commands.
+ */
+export function shellCapabilities(text: string, pathsOnly = false): CapEvidence[] {
   const found = new Map<Capability, CapEvidence>();
   const note = (cap: Capability, line: number, excerpt: string): void => {
     if (!found.has(cap)) found.set(cap, { cap, line, excerpt: excerpt.trim().slice(0, CAP_EXCERPT) });
@@ -76,8 +79,8 @@ export function shellCapabilities(text: string): CapEvidence[] {
     const line = text.slice(start, end);
     start = end + 1;
     if (line.trim() === '') continue;
-    if (someWindow(line, SHELL_NETWORK)) note('network', lineNo, line);
-    if (someWindow(line, SHELL_ENV_DUMP)) note('secrets', lineNo, line);
+    if (!pathsOnly && someWindow(line, SHELL_NETWORK)) note('network', lineNo, line);
+    if (!pathsOnly && someWindow(line, SHELL_ENV_DUMP)) note('secrets', lineNo, line);
     for (const cap of pathCapabilities(line)) note(cap, lineNo, line);
   }
   return [...found.values()];

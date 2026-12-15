@@ -14,8 +14,10 @@ export interface Frontmatter {
 export interface MarkdownScan {
   readonly hits: Hit[];
   readonly frontmatter?: Frontmatter;
-  /** The text of fenced code blocks (data blocks such as json or text excluded), every other line blank, so line numbers match the file (T-E15). */
+  /** The text of shell code blocks (and blocks with no language), every other line blank, so line numbers match the file (T-E15). */
   readonly code: string;
+  /** The same for code blocks in other programming languages: only paths in them count (T-E15). */
+  readonly otherCode: string;
 }
 
 const COMMENT_WORDS = 5;
@@ -36,6 +38,11 @@ const HIDDEN_STYLE =
  * scan from one "!`" stops at the next backtick, and every start needs a backtick of its own.
  */
 const PRELOAD = /(?<=^|\s)!`[^`]+`/m;
+/** Fenced blocks read as shell commands; a block with no language is read as shell too (T-E15). */
+const SHELL_FENCES: ReadonlySet<string> = new Set([
+  '', 'sh', 'bash', 'zsh', 'ksh', 'fish', 'shell', 'shellscript', 'shellsession', 'console', 'terminal', 'command', 'commands',
+  'powershell', 'ps', 'ps1', 'pwsh', 'cmd', 'bat', 'batch', 'dockerfile', 'docker', 'makefile', 'make',
+]);
 /** Fenced blocks that hold data or output, not commands or code (T-E15). */
 const DATA_FENCES: ReadonlySet<string> = new Set([
   'text', 'txt', 'plain', 'plaintext', 'output', 'log', 'json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'xml', 'csv', 'md',
@@ -101,17 +108,24 @@ export function scanMarkdown(text: string): MarkdownScan {
   // Pass 1: lines. Tracks code fences; collects the prose ranges for the comment pass.
   const prose: [number, number][] = [];
   const code: string[] = new Array<string>(lines.lineOf(bodyStart) - 1).fill('');
+  const otherCode: string[] = [...code];
   let fence: string | undefined;
   let dataFence = false;
+  let shellFence = false;
   for (let start = bodyStart; start <= text.length; ) {
     let end = text.indexOf('\n', start);
     if (end === -1) end = text.length;
     const line = text.slice(start, end).replace(/\r$/, '');
     const marker = FENCE.exec(line)?.[1];
-    code.push(fence !== undefined && !dataFence && marker === undefined ? line : '');
+    const codeLine = fence !== undefined && !dataFence && marker === undefined;
+    code.push(codeLine && shellFence ? line : '');
+    otherCode.push(codeLine && !shellFence ? line : '');
     if (fence === undefined && marker !== undefined) {
       fence = marker;
-      dataFence = DATA_FENCES.has(line.trim().slice(marker.length).trim().split(' ')[0]?.toLowerCase() ?? '');
+      // The info string's first word, without attributes such as {.sh} or title="x".
+      const lang = (line.trim().slice(marker.length).trim().split(/[\s{]/)[0] ?? '').toLowerCase();
+      dataFence = DATA_FENCES.has(lang);
+      shellFence = SHELL_FENCES.has(lang);
     }
     else if (fence !== undefined && marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = undefined;
     else {
@@ -149,7 +163,11 @@ export function scanMarkdown(text: string): MarkdownScan {
     }
   }
 
-  const result: { hits: Hit[]; frontmatter?: Frontmatter; code: string } = { hits: [...first.values()], code: code.join('\n') };
+  const result: { hits: Hit[]; frontmatter?: Frontmatter; code: string; otherCode: string } = {
+    hits: [...first.values()],
+    code: code.join('\n'),
+    otherCode: otherCode.join('\n'),
+  };
   if (frontmatter !== undefined) result.frontmatter = frontmatter;
   return result;
 }

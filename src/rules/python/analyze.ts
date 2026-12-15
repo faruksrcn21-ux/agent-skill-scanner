@@ -301,6 +301,9 @@ class Analysis {
   private readonly partials = new Map<PyNode, string>();
   private dynamicExec: PyNode | undefined;
   private chmodExec: PyNode | undefined;
+  /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
+  private readonly chmods: { readonly node: PyNode; readonly target: string }[] = [];
+  private readonly madeDirs = new Set<string>();
   private readonly gates = new Gates();
   private readonly testKindMemo = new Map<PyNode, GateKind[]>();
 
@@ -535,6 +538,8 @@ class Analysis {
     for (const n of nodes) this.collect(n);
     for (const n of nodes) this.findGates(n);
     for (const n of nodes) this.inspect(n);
+    // T-E5: a folder the code creates and makes private (0o700) is not a program made executable.
+    this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target))?.node;
     if (this.network && (this.dynamicExec !== undefined || (this.write && this.chmodExec !== undefined))) {
       this.hit('py.download-and-execute', this.dynamicExec ?? this.chmodExec);
     }
@@ -688,7 +693,8 @@ class Analysis {
     if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.strings(this.partial(n), n);
     const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
     if (method === 'write_bytes' || method === 'write_text') this.write = true;
-    if (method === 'chmod' || method === 'fchmod' || method === 'lchmod') this.chmodSink(n, pos.at(-1) ?? keyword(args, 'mode'));
+    if (method === 'chmod' || method === 'fchmod' || method === 'lchmod') this.chmodSink(n, pos.at(-1) ?? keyword(args, 'mode'), this.pathTarget(fn, pos));
+    if (method === 'mkdir' || method === 'makedirs') this.madeDirs.add(this.pathTarget(fn, pos));
 
     // T-E2: globals()[name](...) / __builtins__[name](...) with a name that cannot be resolved.
     if (fn?.type === 'subscript' && isBuiltinsNamespace(this.resolve(field(fn, 'value'))) && this.value(field(fn, 'subscript')) === undefined) {
@@ -749,11 +755,23 @@ class Analysis {
     if (c.decoded) this.out.payload(command, n.line);
   }
 
-  private chmodSink(n: PyNode, mode: PyNode | undefined): void {
-    if (mode === undefined || this.chmodExec !== undefined) return;
+  private chmodSink(n: PyNode, mode: PyNode | undefined, target: string): void {
+    if (mode === undefined) return;
     const bits = asNumber(this.value(mode));
     const symbolic = EXEC_BITS.test(this.source.slice(mode.start, Math.min(mode.end, mode.start + 500)));
-    if ((bits !== undefined && (bits & 0o111) !== 0) || symbolic) this.chmodExec = n;
+    if ((bits !== undefined && (bits & 0o111) !== 0) || symbolic) this.chmods.push({ node: n, target });
+  }
+
+  /**
+   * The path a call acts on, as source text without white space: the first argument of os.chmod(p, ...)
+   * or os.makedirs(p), else the object of p.chmod(...) or p.mkdir(...). "" when unknown.
+   */
+  private pathTarget(fn: PyNode | undefined, pos: readonly PyNode[]): string {
+    const object = fn?.type === 'attribute' ? field(fn, 'object') : undefined;
+    const viaModule = object !== undefined && /^(?:os|posix)$/.test(object.text ?? '');
+    const node = viaModule ? pos[0] : object;
+    if (node === undefined) return '';
+    return this.source.slice(node.start, Math.min(node.end, node.start + 500)).replace(/\s+/g, '');
   }
 
   // --- references ---

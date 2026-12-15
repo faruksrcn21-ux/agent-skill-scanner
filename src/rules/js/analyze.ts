@@ -83,6 +83,7 @@ const FS_WRITE: ReadonlySet<string> = new Set([
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'createWriteStream', 'copyFile', 'copyFileSync',
 ]);
 const FS_CHMOD: ReadonlySet<string> = new Set(['chmod', 'chmodSync', 'fchmod', 'fchmodSync']);
+const FS_MKDIR: ReadonlySet<string> = new Set(['mkdir', 'mkdirSync']);
 const FS_REMOVE: ReadonlySet<string> = new Set(['rm', 'rmSync', 'rmdir', 'rmdirSync']);
 /** Hits and capabilities that are dangerous behind a time or environment test (T-E10, T-E11). */
 const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
@@ -513,6 +514,9 @@ class Analysis {
   private write = false;
   private dynamicExec: AstNode | undefined;
   private chmodExec: AstNode | undefined;
+  /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
+  private readonly chmods: { readonly node: AstNode; readonly target: string }[] = [];
+  private readonly madeDirs = new Set<string>();
   private readonly gates = new Gates();
   /** Expressions whose value is thrown away (expression statements). */
   private readonly discarded = new Set<AstNode>();
@@ -548,6 +552,8 @@ class Analysis {
     for (const n of nodes) this.collect(n);
     for (const n of nodes) this.findGates(n);
     for (const n of nodes) this.inspect(n);
+    // T-E5: a folder the code creates and makes private (0o700) is not a program made executable.
+    this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target))?.node;
     // T-E5: reaching the network and running code that is not fixed in the file, or writing a file
     // and making it executable.
     if (this.network && (this.dynamicExec !== undefined || (this.write && this.chmodExec !== undefined))) {
@@ -801,8 +807,16 @@ class Analysis {
     else if ((module === 'fs' || module === 'fs/promises') && FS_CHMOD.has(member.replace(/^promises\./, ''))) {
       const mode = this.folder.value(args[1]);
       const bits = typeof mode?.v === 'number' ? mode.v : typeof mode?.v === 'string' ? Number.parseInt(mode.v, 8) : 0;
-      if ((bits & 0o111) !== 0 && this.chmodExec === undefined) this.chmodExec = n;
+      if ((bits & 0o111) !== 0) this.chmods.push({ node: n, target: this.textOf(args[0]) });
+    } else if ((module === 'fs' || module === 'fs/promises') && FS_MKDIR.has(member.replace(/^promises\./, ''))) {
+      this.madeDirs.add(this.textOf(args[0]));
     }
+  }
+
+  /** Source text of an argument, white space removed; "" when absent (never equal to a real argument's text). */
+  private textOf(n: AstNode | undefined): string {
+    if (n === undefined || n.start == null || n.end == null) return '';
+    return this.source.slice(n.start, Math.min(n.end, n.start + 500)).replace(/\s+/g, '');
   }
 
   private capability(module: string, n: AstNode): void {

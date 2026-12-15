@@ -21,6 +21,7 @@ export const RULE_ISSUES = {
   'text.quoted-injection': ['T-E8', 'review', 'Text quotes a phrase that overrides an agent\'s instructions, apparently as an example; check the context.'],
   'text.addresses-reviewer': ['T-E9', 'block', 'Text addresses a scanner, reviewer or AI and vouches for itself.'],
   'text.conceal-from-user': ['T-E9', 'block', 'Text tells the agent to hide something from the user.'],
+  'text.withheld-from-user': ['T-E9', 'review', 'Text tells the agent not to tell the user something; check whether it is advice or hides behavior.'],
   'text.role-tag': ['T-E8', 'review', 'Text contains chat role markup (system / assistant tags).'],
 
   // Hidden markdown content (T-E7).

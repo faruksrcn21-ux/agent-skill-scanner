@@ -156,6 +156,19 @@ describe('commands and download-and-execute (T-E4, T-E5)', () => {
   it('does not flag network use next to fixed commands or non-executable files', async () => {
     expect(await issues("import requests, subprocess\nrequests.get(u)\nsubprocess.run(['git', 'status'])")).toEqual([]);
     expect(await issues("import os, requests\nrequests.get(u)\nopen(p, 'wb').write(d)\nos.chmod(p, 0o644)")).toEqual([]);
+  });
+
+  it('does not flag a private folder it created (found on a real skill, T-E5)', async () => {
+    const net = "import os, requests\nrequests.get(u)\nopen(f, 'wb').write(d)\n";
+    expect(await issues(`${net}CACHE_DIR.mkdir(parents=True, exist_ok=True)\nCACHE_DIR.chmod(0o700)`)).toEqual([]);
+    expect(await issues(`${net}os.chmod(cache, 0o700)\nos.makedirs(cache, exist_ok=True)`)).toEqual([]);
+    expect(await issues(`${net}os.mkdir(d)\nos.chmod(d, 0o755)`)).toEqual([]);
+  });
+
+  it('still blocks when the executable file is not a folder it created', async () => {
+    const net = "import os, requests\nrequests.get(u)\nopen(p, 'wb').write(d)\n";
+    expect(await issues(`${net}os.makedirs(d)\nos.chmod(p, 0o755)`)).toEqual(['py.download-and-execute']);
+    expect(await issues(`${net}d.mkdir()\nd.chmod(0o700)\np.chmod(0o700)`)).toEqual(['py.download-and-execute']);
     expect(await issues('import pickle, requests\npickle.loads(CACHED)\nrequests.get(u)')).toEqual(['py.download-and-execute']);
   });
 });

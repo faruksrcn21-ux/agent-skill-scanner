@@ -105,6 +105,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       const front = md.frontmatter === undefined ? undefined : await parsed(parser.parseYaml(md.frontmatter.text));
       manifest(front);
       addEvidence(ctx, path, shellCapabilities(md.code), true);
+      addEvidence(ctx, path, shellCapabilities(md.otherCode, true), true);
       break;
     }
     case 'json': {
