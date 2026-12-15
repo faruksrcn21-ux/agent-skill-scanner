@@ -20,7 +20,9 @@ Two ideas set it apart:
 - **Nothing is executed, installed or imported.** JavaScript and TypeScript are parsed with `@babel/parser`;
   Python is parsed with tree-sitter compiled to WebAssembly, so no Python interpreter is started. Parsing runs
   in isolated worker threads with an empty environment and memory limits.
-- **No network, no telemetry.** The scanner makes no network requests. A test checks this on every build.
+- **No network by default, no telemetry.** Scanning a local path makes no network request; a test checks this
+  on every build. The only network access is downloading a registry package, and only when you ask for it with
+  both an `npm:`/`pypi:` target and `--online` (see below).
 - **Archives are read in memory.** Zip and tar archives are unpacked without writing to disk. Absolute paths,
   `..` paths, links, device files, zip bombs and similar tricks are rejected.
 - **Fail closed.** Any error, timeout or exceeded limit gives `INCOMPLETE` (exit code 3), never `NO FINDINGS`.
@@ -59,16 +61,41 @@ node dist/cli/bin.js --help
 
 ```text
 agent-skill-scanner [options] <path>
+agent-skill-scanner --online npm:<name>[@<version>]
+agent-skill-scanner --online pypi:<name>[==<version>]
 ```
 
 `<path>` is a directory, an archive (zip, tar, tar.gz; recognized by content, not by extension) or a single file.
 
-| Option          | Meaning                       |
-| --------------- | ----------------------------- |
-| `--json`        | Print the report as JSON      |
-| `--no-color`    | Do not color the text report  |
-| `-h, --help`    | Show help                     |
-| `-v, --version` | Show the version              |
+| Option          | Meaning                                       |
+| --------------- | --------------------------------------------- |
+| `--online`      | Allow downloading an `npm:` or `pypi:` target |
+| `--json`        | Print the report as JSON                      |
+| `--no-color`    | Do not color the text report                  |
+| `-h, --help`    | Show help                                     |
+| `-v, --version` | Show the version                              |
+
+### Scanning a package from npm or PyPI
+
+```sh
+agent-skill-scanner --online npm:@scope/some-mcp-server@1.2.0
+agent-skill-scanner --online pypi:some-mcp-server==0.6.2
+```
+
+The package is downloaded into memory, never installed, and scanned like an archive. Without a version, the
+latest release is used; the report names the version that was scanned. Both the prefix and `--online` are
+required, so a package name from an untrusted list cannot start a download on its own.
+
+- **HTTPS to the registry only** (T-D2, T-D3): `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`,
+  for the first request and every redirect. Names, versions and dist-tags are checked against the registries'
+  character sets; URLs, paths, git references and version ranges are refused.
+- **Public addresses only** (T-D3): a registry name that resolves to a loopback, private, link-local or other
+  reserved address is refused before any connection.
+- **Checked against the published hash** (T-D1): npm's SHA-512 `dist.integrity`, PyPI's SHA-256 digest. A
+  mismatch is `BLOCK` and the download is not analyzed; a release without such a hash is `INCOMPLETE`.
+- **PyPI file:** the pure-Python wheel (`py3-none-any`) that pip and uvx install, or the source package when
+  there is none. A release with only platform-specific wheels is `INCOMPLETE`.
+- No proxy support, no private registries, no credentials. Any download failure is `INCOMPLETE`.
 
 ### Exit codes
 
@@ -141,7 +168,7 @@ notebooks and code blocks inside markdown are analyzed too.
   missed. Time bombs and environment checks are found in `if` / ternary / `&&` tests and early returns of
   JavaScript and Python, not in shell scripts or timers. Rug pulls, split payloads across dependencies and
   name squatting (T-E12 to T-E14) are planned for later versions.
-- Dependencies are not downloaded. Only files inside the package are scanned.
+- Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`.
 - Default limits: 5 MiB per file, 5000 files, 200 MiB in total, 5 minutes per scan. Anything over a limit is
   reported as `INCOMPLETE`, not skipped silently.
 

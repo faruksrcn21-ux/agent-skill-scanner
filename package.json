@@ -1,7 +1,7 @@
 {
   "name": "@qamarlynx/agent-skill-scanner",
   "version": "0.1.1",
-  "description": "Static pre-install scanner for AI agent skills and MCP servers: compares what a package claims with what its code does.",
+  "description": "Static pre-install scanner for AI agent skills and MCP servers: compares what a package claims with what its code does. Offline by default; with --online it downloads npm and PyPI packages to scan.",
   "license": "Apache-2.0",
   "keywords": [
     "agent-skills",

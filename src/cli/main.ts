@@ -1,13 +1,18 @@
 // Command line entry (T-G6, T-D4, rule 5). Reads the target, runs the analysis layers, prints one report and
 // returns the verdict's exit code. Any failure, including a usage error, is exit code 3: a script that checks
 // for 0 never passes by accident. Error texts are fixed; they never quote exceptions, which may carry scanned
-// content (T-G1). Nothing is sent over the network.
+// content (T-G1). Nothing is sent over the network unless the target is a registry package (npm:, pypi:) and
+// --online is given: both are needed, so a package name from an untrusted list cannot start a download alone.
 import { parseArgs } from 'node:util';
+import { extractArchive } from '../core/extract/index.ts';
 import { type LocalResult, readLocal } from '../core/extract/local.ts';
 import { Deadline, DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
 import { createParser } from '../core/parse/index.ts';
 import { decide, type LayerResult, runLayer } from '../core/verdict/index.ts';
 import { buildReport, renderJson, renderText, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
+import type { Transport } from '../fetch/http.ts';
+import { fetchPackage } from '../fetch/registry.ts';
+import { isRegistryTarget, type PackageSpec, parseSpec } from '../fetch/spec.ts';
 import { analyzeFiles } from '../rules/index.ts';
 
 export interface CliIo {
@@ -19,17 +24,25 @@ export interface CliIo {
 
 export interface CliOptions {
   readonly limits?: Limits;
+  /** Replaces the HTTPS client, for tests. */
+  readonly transport?: Transport;
 }
 
 export type ExitCode = 0 | 1 | 2 | 3;
 
 export const USAGE = `Usage: ${TOOL_NAME} [options] <path>
+       ${TOOL_NAME} --online npm:<name>[@<version>]
+       ${TOOL_NAME} --online pypi:<name>[==<version>]
 
 Checks an agent skill or MCP server package before install. <path> is a directory, an archive
-(zip, tar, tar.gz; recognized by content) or a single file. Nothing is executed, installed or
-sent over the network.
+(zip, tar, tar.gz; recognized by content) or a single file. Nothing is executed or installed,
+and nothing is sent over the network.
+
+With --online, a package can be downloaded from npm or PyPI and scanned. This is the only
+network access: HTTPS to the registry, checked against the registry's published hash.
 
 Options:
+  --online       Allow downloading an npm: or pypi: target
   --json         Print the report as JSON
   --no-color     Do not color the text report
   -h, --help     Show this help
@@ -44,25 +57,66 @@ Exit codes:
 
 export const INTERNAL_ERROR = 'INCOMPLETE: internal error; the scan did not finish.\n';
 
-async function scan(target: string, limits: Limits): Promise<{ layers: LayerResult[]; local: LocalResult | undefined }> {
+/** One request may take at most this long; the scan's own time limit still applies to the whole run. */
+const FETCH_TIMEOUT_MS = 60_000;
+
+type Target = { readonly path: string; readonly kind: ScanKind };
+type ScanKind = LocalResult['kind'] | 'npm' | 'pypi';
+
+async function scan(
+  target: string,
+  spec: PackageSpec | null,
+  limits: Limits,
+  options: CliOptions,
+): Promise<{ layers: LayerResult[]; shown: Target }> {
   const deadline = new Deadline(limits.totalTimeoutMs);
-  let local: LocalResult | undefined;
-  const layers = [
-    await runLayer('extract', () => {
-      local = readLocal(target, limits);
-      return local;
-    }),
-  ];
-  const files = local?.files;
-  if (files !== undefined) {
+  const layers: LayerResult[] = [];
+  let files: LocalResult['files'] | undefined;
+  let shown: Target = { path: target, kind: null };
+  if (spec === null) {
+    layers.push(
+      await runLayer('extract', () => {
+        const local = readLocal(target, limits);
+        files = local.files;
+        shown = { path: target, kind: local.kind };
+        return local;
+      }),
+    );
+  } else {
+    let archive: Uint8Array | null = null;
+    layers.push(
+      await runLayer('fetch', async () => {
+        const out = await fetchPackage(spec, {
+          maxArchiveBytes: limits.maxInputBytes,
+          timeoutMs: Math.min(FETCH_TIMEOUT_MS, deadline.remainingMs()),
+          ...(options.transport === undefined ? {} : { transport: options.transport }),
+        });
+        archive = out.archive;
+        shown = { path: out.label, kind: spec.registry };
+        return out;
+      }),
+    );
+    const data: Uint8Array | null = archive;
+    if (data !== null) {
+      layers.push(
+        await runLayer('extract', () => {
+          const out = extractArchive(data, limits);
+          files = out.files;
+          return out;
+        }),
+      );
+    }
+  }
+  const read: LocalResult['files'] | undefined = files;
+  if (read !== undefined) {
     const parser = createParser(limits, deadline);
     try {
-      layers.push(await runLayer('rules', () => analyzeFiles(files, parser, { limits, deadline })));
+      layers.push(await runLayer('rules', () => analyzeFiles(read, parser, { limits, deadline })));
     } finally {
       await parser.close();
     }
   }
-  return { layers, local };
+  return { layers, shown };
 }
 
 export async function main(argv: readonly string[], io: CliIo, options: CliOptions = {}): Promise<ExitCode> {
@@ -74,6 +128,7 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
       strict: true,
       options: {
         json: { type: 'boolean' },
+        online: { type: 'boolean' },
         'no-color': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
@@ -98,9 +153,22 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
     return 3;
   }
 
+  let spec: PackageSpec | null = null;
+  if (isRegistryTarget(target)) {
+    spec = parseSpec(target);
+    if (spec === null) {
+      io.err(`Not a valid registry package. Use npm:<name>[@<version>] or pypi:<name>[==<version>].\n\n${USAGE}`);
+      return 3;
+    }
+    if (values.online !== true) {
+      io.err(`Scanning a registry package downloads it. Add --online to allow this network access.\n\n${USAGE}`);
+      return 3;
+    }
+  }
+
   try {
-    const { layers, local } = await scan(target, options.limits ?? DEFAULT_LIMITS);
-    const report = buildReport(decide(layers), { path: target, kind: local?.kind ?? null });
+    const { layers, shown } = await scan(target, spec, options.limits ?? DEFAULT_LIMITS, options);
+    const report = buildReport(decide(layers), shown);
     io.out(values.json === true ? renderJson(report) : renderText(report, { color: io.color && values['no-color'] !== true }));
     return report.exit_code;
   } catch {

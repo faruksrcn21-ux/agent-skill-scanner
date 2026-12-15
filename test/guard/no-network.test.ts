@@ -1,6 +1,8 @@
 // T-D4, T-J1: by default the scanner makes no network request and sends no telemetry.
 // Three guards: ESLint rules (checked here so a config change cannot disable them), a text scan of src/,
 // and a full CLI scan with every network entry point of this process replaced by a recorder.
+// The one exception is src/fetch/, the registry download that runs only for an npm:/pypi: target given
+// together with --online (T-D1–D3): it may import node:https, node:dns and node:net, nothing else.
 import dgram from 'node:dgram';
 import dns from 'node:dns';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -33,14 +35,31 @@ describe('T-D4 text guard', () => {
     expect(NETWORK_CALL.test("const NET = new Set(['fetch', 'WebSocket']);\nobj.fetch(x);")).toBe(false);
   });
 
-  it('src/ imports no network module and calls no network API', () => {
-    const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
+  const sources = (): string[] => readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts'));
+  const inFetch = (f: string): boolean => f.replaceAll('\\', '/').startsWith('fetch/');
+
+  it('src/ outside src/fetch/ imports no network module and calls no network API', () => {
+    const files = sources().filter((f) => !inFetch(f));
     expect(files.length).toBeGreaterThan(0);
     for (const f of files) {
       const source = readFileSync(join(SRC, f), 'utf8');
       expect(NETWORK_IMPORT.test(source), f).toBe(false);
       expect(NETWORK_CALL.test(source), f).toBe(false);
     }
+  });
+
+  it('src/fetch/ imports only node:https, node:dns and node:net, and calls no network global', () => {
+    const files = sources().filter(inFetch);
+    expect(files.length).toBeGreaterThan(0);
+    const imported = new Set<string>();
+    for (const f of files) {
+      const source = readFileSync(join(SRC, f), 'utf8');
+      for (const m of source.matchAll(/from\s+['"]((?:node:)?(?:http2?|https|net|tls|dgram|dns(?:\/promises)?|undici|inspector))['"]/g)) {
+        imported.add(m[1] as string);
+      }
+      expect(NETWORK_CALL.test(source), f).toBe(false);
+    }
+    expect([...imported].sort()).toEqual(['node:dns', 'node:https', 'node:net']);
   });
 });
 
@@ -67,6 +86,20 @@ describe('T-D4 ESLint guard', () => {
     },
     30_000,
   );
+
+  it.each([
+    "import http from 'node:http';\nexport const x = http;",
+    "import tls from 'node:tls';\nexport const x = tls;",
+    "import { request } from 'undici';\nexport const x = request;",
+    "import { spawn } from 'node:child_process';\nexport const x = spawn;",
+    'export const x = () => fetch("https://example.invalid");',
+  ])('rejects in src/fetch: %s', async (code) => {
+    expect((await lint('fetch', code)).some((r) => r?.startsWith('no-restricted-'))).toBe(true);
+  }, 30_000);
+
+  it('accepts node:https in src/fetch (negative)', async () => {
+    expect(await lint('fetch', "import { request } from 'node:https';\nexport const x = request;")).toEqual([]);
+  }, 30_000);
 
   it('accepts ordinary code (negative)', async () => {
     expect(await lint('rules', "const NET = new Set(['fetch', 'http']);\nexport const x = NET;")).toEqual([]);
@@ -114,4 +147,22 @@ describe('T-D4 runtime guard', () => {
     expect(code).toBe(2); // BLOCK: the scan itself ran to the end
     expect(out).toContain('shell.download-pipe-exec');
   }, 60_000);
+
+  it('a registry target without --online is refused before any network use', async () => {
+    const calls: string[] = [];
+    const record = (name: string) => (): never => {
+      calls.push(name);
+      throw new Error(`network call: ${name}`);
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(record('fetch'));
+    vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(record('net.Socket.connect'));
+    vi.spyOn(tls, 'connect').mockImplementation(record('tls.connect'));
+    vi.spyOn(https, 'request').mockImplementation(record('https.request'));
+    vi.spyOn(dns, 'lookup').mockImplementation(record('dns.lookup'));
+    for (const target of ['npm:left-pad@1.3.0', 'pypi:requests==2.0.0', 'npm:../x']) {
+      const code = await main([target], { out: () => undefined, err: () => undefined, color: false });
+      expect(code, target).toBe(3);
+    }
+    expect(calls).toEqual([]);
+  });
 });

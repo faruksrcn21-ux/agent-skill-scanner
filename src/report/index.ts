@@ -28,7 +28,7 @@ export interface ReportFinding {
 export interface ScanReport {
   readonly schema_version: 1;
   readonly tool: { readonly name: string; readonly version: string };
-  readonly target: { readonly path: string; readonly kind: LocalKind | null };
+  readonly target: { readonly path: string; readonly kind: LocalKind | 'npm' | 'pypi' | null };
   readonly verdict: Verdict;
   readonly label: string;
   readonly exit_code: 0 | 1 | 2 | 3;
@@ -56,7 +56,7 @@ function toReportFinding(f: Decision['findings'][number]): ReportFinding {
   return out;
 }
 
-export function buildReport(decision: Decision, target: { readonly path: string; readonly kind: LocalKind | null }): ScanReport {
+export function buildReport(decision: Decision, target: { readonly path: string; readonly kind: LocalKind | 'npm' | 'pypi' | null }): ScanReport {
   return {
     schema_version: 1,
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
