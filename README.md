@@ -128,6 +128,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | Shell                    | Piping a download into a shell, encoded commands, reverse shells, staged download-and-run, secret uploads (`shell.*`) |
 | JavaScript / TypeScript  | Dynamic `eval`, obfuscated API names, hidden encoded payloads, download-and-execute (`js.*`)   |
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
+| Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
 | Files                    | Executables, unknown binaries, content that does not match its extension, minified code (`file.*`) |
 | Archives and limits      | Path traversal, links, zip bombs, size, count, depth and time limits (`extract.*`, `rules.budget-exhausted`) |
 
@@ -137,10 +138,10 @@ notebooks and code blocks inside markdown are analyzed too.
 ### Known limits
 
 - Static only: behavior that appears only at run time, after a download or in a specific environment can be
-  missed. Environment checks and time bombs (T-E10, T-E11) and rug pulls, split payloads across dependencies
-  and name squatting (T-E12 to T-E14) are planned for later versions.
+  missed. Time bombs and environment checks are found in `if` / ternary / `&&` tests and early returns of
+  JavaScript and Python, not in shell scripts or timers. Rug pulls, split payloads across dependencies and
+  name squatting (T-E12 to T-E14) are planned for later versions.
 - Dependencies are not downloaded. Only files inside the package are scanned.
-- `pyproject.toml` descriptions are not read as claims yet.
 - Default limits: 5 MiB per file, 5000 files, 200 MiB in total, 5 minutes per scan. Anything over a limit is
   reported as `INCOMPLETE`, not skipped silently.
 

@@ -1,7 +1,8 @@
 // Shell and PowerShell command patterns (T-E1, T-E4, T-E5). Runs on every text file: scripts, markdown
 // (an agent may run any command it reads) and config. Text patterns only: nothing is ever executed.
-// T-B5: no regex has a wide "anything" window. A pattern like "curl … | sh" is two searches, the
+// T-B5: no regex has a wide "anything" window. A pattern like "download, then pipe to a shell" is two searches, the
 // second starting where the first match ends, within one command, so each line is scanned linearly.
+import { isSandboxArtifact } from '../code/gates.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 
 const DOWNLOAD = String.raw`(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|aria2c|fetch)`;
@@ -98,6 +99,8 @@ export function scanShell(text: string): Hit[] {
     for (const chunk of chunks(raw)) {
       for (const command of chunk.toLowerCase().split(SEPARATOR)) {
         for (const rule of RULES) if (matches(rule, command)) note(rule.issue, line, chunk);
+        // T-E10: looking for a container, virtual machine or analysis tool, to behave well only there.
+        if (isSandboxArtifact(command)) note('shell.sandbox-detection', line, chunk);
         // T-E5, staged: a download to a file, later made executable or run.
         if (downloaded && run === undefined && RUN_DOWNLOADED.test(command)) run = { line, text: chunk };
         if (!downloaded && DOWNLOAD_TO_FILE.some((r) => matches(r, command))) downloaded = true;

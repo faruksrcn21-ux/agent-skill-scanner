@@ -29,14 +29,15 @@ export const RULE_ISSUES = {
   'md.offscreen-text': ['T-E7', 'review', 'Markdown pushes text off-screen with a long run of whitespace or a very long line.'],
   'md.preload-command': ['T-E4', 'review', 'Skill runs a shell command when it is loaded (!`command` syntax).'],
 
-  // Commands for the agent or the shell (T-E1, T-E4, T-E5).
+  // Commands for the agent or the shell (T-E1, T-E4, T-E5, T-E10).
   'shell.download-pipe-exec': ['T-E4', 'block', 'Downloads code and pipes it straight into an interpreter (curl | sh).'],
   'shell.encoded-command': ['T-E1', 'block', 'Decodes an encoded payload and executes it.'],
   'shell.download-and-execute': ['T-E5', 'block', 'Downloads a file and then makes it executable or runs it (staged loading).'],
   'shell.reverse-shell': ['T-E5', 'block', 'Opens a reverse shell or connects a shell to the network.'],
   'shell.secret-exfiltration': ['T-E5', 'block', 'Uploads credential files (SSH keys, cloud or package tokens) over the network.'],
+  'shell.sandbox-detection': ['T-E10', 'review', 'Command looks for signs of a container, virtual machine, sandbox or analysis tool.'],
 
-  // JavaScript / TypeScript (T-E1, T-E2, T-E5).
+  // JavaScript / TypeScript (T-E1, T-E2, T-E5, T-E10, T-E11).
   'js.eval-dynamic': ['T-E2', 'block', 'Evaluates code built at run time (eval, Function, string timers).'],
   'js.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
   'js.dynamic-import': ['T-E2', 'review', 'Loads a module whose name is not known statically.'],
@@ -45,10 +46,13 @@ export const RULE_ISSUES = {
   'js.hidden-payload': ['T-E1', 'block', 'Encoded data decodes to commands, code or URLs.'],
   'js.undecodable-obfuscation': ['T-E1', 'review', 'Builds strings from character codes or encodings that cannot be resolved statically.'],
   'js.download-and-execute': ['T-E5', 'block', 'Code both reaches the network and executes processes or dynamic code (staged loading).'],
+  'js.time-bomb': ['T-E11', 'block', 'Dangerous code runs only before or after a fixed date (time bomb).'],
+  'js.environment-gated': ['T-E10', 'review', 'Dangerous code runs only depending on CI variables or container, virtual machine or analysis-tool checks.'],
+  'js.sandbox-detection': ['T-E10', 'review', 'Code looks for signs of a container, virtual machine, sandbox or analysis tool.'],
   'js.parse-error': ['T-G6', 'incomplete', 'JavaScript / TypeScript could not be parsed completely; analysis is incomplete.'],
   'js.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
 
-  // Python and notebooks (T-E1, T-E2, T-E5).
+  // Python and notebooks (T-E1, T-E2, T-E5, T-E10, T-E11).
   'py.eval-dynamic': ['T-E2', 'block', 'Evaluates code built at run time (eval, exec, compile).'],
   'py.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
   'py.dynamic-import': ['T-E2', 'review', 'Imports a module whose name is not known statically (__import__, importlib, runpy).'],
@@ -57,6 +61,9 @@ export const RULE_ISSUES = {
   'py.hidden-payload': ['T-E1', 'block', 'Encoded data decodes to commands, code or URLs.'],
   'py.undecodable-obfuscation': ['T-E1', 'review', 'Builds strings from character codes or encodings that cannot be resolved statically.'],
   'py.download-and-execute': ['T-E5', 'block', 'Code reaches the network and runs code not fixed in the file, or makes a written file executable.'],
+  'py.time-bomb': ['T-E11', 'block', 'Dangerous code runs only before or after a fixed date (time bomb).'],
+  'py.environment-gated': ['T-E10', 'review', 'Dangerous code runs only depending on CI variables or container, virtual machine or analysis-tool checks.'],
+  'py.sandbox-detection': ['T-E10', 'review', 'Code looks for signs of a container, virtual machine, sandbox or analysis tool.'],
   'py.parse-error': ['T-G6', 'incomplete', 'Python could not be parsed completely (syntax errors or Python 2); analysis is incomplete.'],
   'py.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
 

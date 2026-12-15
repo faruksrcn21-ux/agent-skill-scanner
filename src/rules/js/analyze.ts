@@ -1,12 +1,14 @@
 // JavaScript / TypeScript analysis (T-E1, T-E2, T-E5, T-B4). Runs inside the rules worker: parses with
 // @babel/parser, flattens the tree iteratively with a depth limit, folds constants to see through
 // obfuscation (concatenation, character codes, base64 / hex, reversal) and reports dynamic code
-// execution, obfuscated sensitive names, hidden payloads and network + execution combinations.
+// execution, obfuscated sensitive names, hidden payloads and network + execution combinations, and
+// dangerous code behind a time bomb or an environment check (T-E10, T-E11).
 // Nothing from the scanned file is ever executed: folding only evaluates a fixed set of string and
 // number operations on literal data.
 import { parse } from '@babel/parser';
 import type { JsFlavor } from '../../core/parse/index.ts';
-import { type CapEvidence, type Capability, shellCapabilities } from '../claims/capability.ts';
+import { type CapEvidence, type Capability, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
+import { CI_ENV_VARS, type GateKind, Gates, isAbsoluteTime, isSandboxArtifact, isYear } from '../code/gates.ts';
 import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
@@ -81,6 +83,17 @@ const FS_WRITE: ReadonlySet<string> = new Set([
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'createWriteStream', 'copyFile', 'copyFileSync',
 ]);
 const FS_CHMOD: ReadonlySet<string> = new Set(['chmod', 'chmodSync', 'fchmod', 'fchmodSync']);
+const FS_REMOVE: ReadonlySet<string> = new Set(['rm', 'rmSync', 'rmdir', 'rmdirSync']);
+/** Hits and capabilities that are dangerous behind a time or environment test (T-E10, T-E11). */
+const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
+  'js.eval-dynamic', 'js.eval-literal', 'js.dynamic-import', 'js.hidden-payload', 'js.download-and-execute', 'shell.download-pipe-exec',
+  'shell.encoded-command', 'shell.reverse-shell', 'shell.secret-exfiltration', 'shell.download-and-execute',
+]);
+const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence']);
+const YEAR_GETTERS: ReadonlySet<string> = new Set(['getFullYear', 'getUTCFullYear', 'getYear']);
+const EXIT_CALLS: ReadonlySet<string> = new Set(['process.exit', 'process.abort', 'process.kill']);
+/** Nodes looked at in one branch test; a longer test is cut there. */
+const MAX_TEST_NODES = 500;
 /** API names worth hiding: building one of these from pieces is a finding (T-E1). */
 const SENSITIVE_NAMES: ReadonlySet<string> = new Set([
   'eval', 'Function', 'constructor', 'require', 'mainModule', 'binding', 'dlopen',
@@ -500,12 +513,15 @@ class Analysis {
   private write = false;
   private dynamicExec: AstNode | undefined;
   private chmodExec: AstNode | undefined;
+  private readonly gates = new Gates();
+  private readonly testKindMemo = new Map<AstNode, GateKind[]>();
 
   constructor(source: string) {
     this.source = source;
   }
 
   hit(issue: RuleIssue, node: AstNode | undefined, excerpt?: string): void {
+    if (GATED_ISSUES.has(issue)) this.danger(node);
     if (this.out.has(issue)) return;
     const start = node?.start ?? 0;
     this.out.add(issue, node?.loc?.start.line, excerpt ?? this.source.slice(start, Math.min(node?.end ?? start, start + 160)));
@@ -521,12 +537,14 @@ class Analysis {
 
   /** Evidence of a capability at a node (T-E15). */
   private cap(cap: Capability, node: AstNode): void {
+    if (GATED_CAPS.has(cap)) this.danger(node);
     const start = node.start ?? 0;
     this.out.capability(cap, node.loc?.start.line, this.source.slice(start, Math.min(node.end ?? start, start + 160)));
   }
 
   run(nodes: readonly AstNode[]): void {
     for (const n of nodes) this.collect(n);
+    for (const n of nodes) this.findGates(n);
     for (const n of nodes) this.inspect(n);
     // T-E5: reaching the network and running code that is not fixed in the file, or writing a file
     // and making it executable.
@@ -625,11 +643,11 @@ class Analysis {
         }
         break;
       case 'TemplateLiteral':
-        if (!this.plusOperands.has(n)) this.out.strings(this.partial(n), n.loc?.start.line);
+        if (!this.plusOperands.has(n)) this.strings(this.partial(n), n);
         break;
       case 'BinaryExpression':
         // A path assembled from pieces, some unknown: home + '/.aws/' + name (T-E15).
-        if (text(n, 'operator') === '+' && !this.plusOperands.has(n)) this.out.strings(this.partial(n), n.loc?.start.line);
+        if (text(n, 'operator') === '+' && !this.plusOperands.has(n)) this.strings(this.partial(n), n);
         // XOR decoding loops: s.charCodeAt(i) ^ key. The result cannot be folded statically (T-E1).
         if (text(n, 'operator') === '^' && [child(n, 'left'), child(n, 'right')].some(isCharCodeAt)) {
           this.hit('js.undecodable-obfuscation', n);
@@ -638,7 +656,7 @@ class Analysis {
       case 'StringLiteral': {
         const value = text(n, 'value') ?? '';
         this.out.encodedLiteral(value, n.loc?.start.line);
-        this.out.strings(value, n.loc?.start.line);
+        this.strings(value, n);
         break;
       }
       default:
@@ -763,7 +781,9 @@ class Analysis {
 
   private onModuleCall(n: AstNode, module: string, member: string, args: readonly (AstNode | undefined)[], isNew: boolean): void {
     this.capability(module, n);
-    if (module === 'path' && PATH_JOINS.has(member)) this.out.strings(this.partial(n), n.loc?.start.line);
+    if (module === 'path' && PATH_JOINS.has(member)) this.strings(this.partial(n), n);
+    // A recursive delete is dangerous behind a time or environment test (a wiper).
+    if ((module === 'fs' || module === 'fs/promises') && FS_REMOVE.has(member.replace(/^promises\./, '')) && hasRecursiveOption(args[1])) this.danger(n);
     if (module === 'vm' && VM_EVAL.has(member)) this.evalSink(n, args.slice(0, 1));
     else if (module === 'worker_threads' && member === 'Worker' && isNew && hasEvalOption(args[1])) this.evalSink(n, args.slice(0, 1));
     else if (module === 'child_process' && CP_EXEC.has(member)) this.commandSink(n, args[0]);
@@ -890,6 +910,139 @@ class Analysis {
   private payload(value: string, n: AstNode): void {
     this.out.payload(value, n.loc?.start.line);
   }
+
+  /** A string fixed in code or built from pieces: credential and persistence paths (T-E15), sandbox artifacts (T-E10). */
+  private strings(value: string, n: AstNode): void {
+    this.out.strings(value, n.loc?.start.line);
+    if (value === '') return;
+    // An artifact written out in full is reported by the text rules; here only one built from pieces.
+    if (isSandboxArtifact(value) && !this.source.includes(value)) this.hit('js.sandbox-detection', n);
+    if (!this.gates.empty && this.gates.at(n.start ?? undefined).size > 0 && pathCapabilities(value).some((c) => GATED_CAPS.has(c))) this.danger(n);
+  }
+
+  /** Dangerous behavior at a node, reported again when a time or environment test decides whether it runs. */
+  private danger(node: AstNode | undefined): void {
+    if (node === undefined || this.gates.empty) return;
+    const kinds = this.gates.at(node.start ?? undefined);
+    if (kinds.has('time')) this.hit('js.time-bomb', node);
+    if (kinds.has('environment')) this.hit('js.environment-gated', node);
+  }
+
+  // Between the passes (all bindings known): branches decided by a time or environment test (T-E10, T-E11).
+  private findGates(n: AstNode): void {
+    switch (n.type) {
+      case 'IfStatement':
+      case 'ConditionalExpression':
+        this.gate(child(n, 'test'), n);
+        break;
+      case 'LogicalExpression':
+        this.gate(child(n, 'left'), n);
+        break;
+      case 'Program':
+      case 'BlockStatement':
+      case 'StaticBlock':
+        this.earlyExits(children(n, 'body'), n);
+        break;
+      case 'SwitchCase':
+        this.earlyExits(children(n, 'consequent'), n);
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** Everything after a test, up to the end of what it decides (both branches, or the right operand). */
+  private gate(test: AstNode | undefined, decided: AstNode): void {
+    for (const kind of this.testKinds(test)) this.gates.add(test?.end ?? undefined, decided.end ?? undefined, kind);
+  }
+
+  /** `if (test) return;` decides whether the rest of the block runs. */
+  private earlyExits(body: readonly (AstNode | undefined)[], block: AstNode): void {
+    for (const s of body) {
+      if (s?.type !== 'IfStatement' || !this.exits(child(s, 'consequent'))) continue;
+      for (const kind of this.testKinds(child(s, 'test'))) this.gates.add(s.end ?? undefined, block.end ?? undefined, kind);
+    }
+  }
+
+  /** return, throw, process.exit(), or a block that ends with one. */
+  private exits(s: AstNode | undefined): boolean {
+    if (s?.type === 'ReturnStatement' || s?.type === 'ThrowStatement') return true;
+    if (s?.type === 'BlockStatement') return this.exits(children(s, 'body').at(-1));
+    const e = s?.type === 'ExpressionStatement' ? child(s, 'expression') : undefined;
+    const ref = e?.type === 'CallExpression' ? this.resolve(child(e, 'callee')) : undefined;
+    return ref?.kind === 'global' && EXIT_CALLS.has(ref.name);
+  }
+
+  /**
+   * What a branch test looks at: the current time and a fixed date (Date.now() > 1798761600000,
+   * new Date() >= new Date('2027-01-01'), new Date().getFullYear() >= 2027), or the environment (a CI
+   * variable, a sandbox artifact). Constant bindings are followed a few hops.
+   */
+  private testKinds(test: AstNode | undefined): GateKind[] {
+    if (test === undefined) return [];
+    const known = this.testKindMemo.get(test);
+    if (known !== undefined) return known;
+    let now = false;
+    let fixedTime = false;
+    let yearGetter = false;
+    let year = false;
+    let env = false;
+    let budget = MAX_TEST_NODES;
+    const stack: [AstNode, number][] = [[test, 0]];
+    for (let top = stack.pop(); top !== undefined && budget-- > 0; top = stack.pop()) {
+      const [n, hops] = top;
+      const c = n.type === 'Identifier' || n.type === 'MemberExpression' ? undefined : this.folder.value(n);
+      if (typeof c?.v === 'number') {
+        if (isAbsoluteTime(c.v)) fixedTime = true;
+        if (isYear(c.v)) year = true;
+      } else if (typeof c?.v === 'string' && isSandboxArtifact(c.v)) env = true;
+      switch (n.type) {
+        case 'Identifier': {
+          const init = hops < 3 ? this.scope.constInit(text(n, 'name') ?? '') : undefined;
+          if (init !== undefined) stack.push([init, hops + 1]);
+          const v = this.folder.value(n);
+          if (typeof v?.v === 'number' && isAbsoluteTime(v.v)) fixedTime = true;
+          break;
+        }
+        case 'CallExpression':
+        case 'NewExpression': {
+          const ref = this.resolve(child(n, 'callee'));
+          const name = ref?.kind === 'global' ? ref.name : undefined;
+          const args = children(n, 'arguments');
+          const constArgs = args.length > 0 && args.every((a) => this.folder.value(a) !== undefined);
+          if (name === 'Date.now' || (name === 'Date' && n.type === 'NewExpression' && args.length === 0)) now = true;
+          else if (constArgs && ((name === 'Date' && n.type === 'NewExpression') || name === 'Date.parse' || name === 'Date.UTC')) fixedTime = true;
+          if (YEAR_GETTERS.has(text(child(child(n, 'callee'), 'property'), 'name') ?? '')) yearGetter = true;
+          break;
+        }
+        case 'MemberExpression':
+        case 'OptionalMemberExpression': {
+          const ref = this.resolve(n);
+          if (ref?.kind === 'global' && ref.name.startsWith('process.env.') && CI_ENV_VARS.has(ref.name.slice('process.env.'.length))) env = true;
+          break;
+        }
+        case 'BinaryExpression': {
+          const key = this.folder.value(child(n, 'left'));
+          if (text(n, 'operator') === 'in' && isProcessEnv(this.resolve(child(n, 'right'))) && CI_ENV_VARS.has(String(key?.v))) env = true;
+          break;
+        }
+        default:
+          break;
+      }
+      for (const k of Object.keys(n)) {
+        if (SKIP_KEYS.has(k)) continue;
+        const v = n[k];
+        if (Array.isArray(v)) {
+          for (const item of v as unknown[]) if (isNode(item)) stack.push([item, hops]);
+        } else if (isNode(v)) stack.push([v, hops]);
+      }
+    }
+    const kinds: GateKind[] = [];
+    if (now && (fixedTime || (yearGetter && year))) kinds.push('time');
+    if (env) kinds.push('environment');
+    this.testKindMemo.set(test, kinds);
+    return kinds;
+  }
 }
 
 const isProcessEnv = (ref: Ref | undefined): boolean => ref?.kind === 'global' && ref.name === 'process.env';
@@ -918,6 +1071,16 @@ function hasEvalOption(options: AstNode | undefined): boolean {
   return children(options, 'properties').some((p) => {
     const key = child(p, 'key');
     if ((text(key, 'name') ?? text(key, 'value')) !== 'eval') return false;
+    const value = child(p, 'value');
+    return !(value?.type === 'BooleanLiteral' && value['value'] === false);
+  });
+}
+
+/** `{ recursive: true }` in fs.rm / fs.rmdir options. Anything but a literal false counts. */
+function hasRecursiveOption(options: AstNode | undefined): boolean {
+  return children(options, 'properties').some((p) => {
+    const key = child(p, 'key');
+    if ((text(key, 'name') ?? text(key, 'value')) !== 'recursive') return false;
     const value = child(p, 'value');
     return !(value?.type === 'BooleanLiteral' && value['value'] === false);
   });

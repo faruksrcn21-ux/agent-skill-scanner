@@ -1,10 +1,12 @@
 // Python analysis (T-E1, T-E2, T-E5, T-B4). Parses with tree-sitter (never a Python interpreter: T-A2),
 // folds constants to see through obfuscation (concatenation, chr, base64 / hex / rot13 / zlib, slicing
 // reversal, const bindings) and reports dynamic code execution, dynamic imports and lookups, obfuscated
-// sensitive names, hidden payloads and network + execution combinations. Nothing is ever executed.
+// sensitive names, hidden payloads and network + execution combinations, and dangerous code behind a time
+// bomb or an environment check (T-E10, T-E11). Nothing is ever executed.
 import { gunzipSync, inflateSync } from 'node:zlib';
 import type { Parser } from 'web-tree-sitter';
-import { type CapEvidence, type Capability, shellCapabilities } from '../claims/capability.ts';
+import { type CapEvidence, type Capability, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
+import { CI_ENV_VARS, type GateKind, Gates, isAbsoluteTime, isSandboxArtifact, isYear } from '../code/gates.ts';
 import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
@@ -29,6 +31,26 @@ const EVAL_BUILTINS: ReadonlySet<string> = new Set(['eval', 'exec', 'compile', '
 const MODULE_LOADS: ReadonlySet<string> = new Set([
   '__import__', 'importlib.import_module', 'importlib.__import__', 'runpy.run_path', 'runpy.run_module', 'imp.load_source',
 ]);
+/** Hits and capabilities that are dangerous behind a time or environment test (T-E10, T-E11). */
+const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
+  'py.eval-dynamic', 'py.eval-literal', 'py.dynamic-import', 'py.hidden-payload', 'py.download-and-execute', 'shell.download-pipe-exec',
+  'shell.encoded-command', 'shell.reverse-shell', 'shell.secret-exfiltration', 'shell.download-and-execute',
+]);
+const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence']);
+/** Recursive deletes: dangerous behind a time or environment test (a wiper). */
+const TREE_REMOVES: ReadonlySet<string> = new Set(['shutil.rmtree', 'os.removedirs']);
+const NOW_CALLS: ReadonlySet<string> = new Set([
+  'time.time', 'time.time_ns', 'datetime.datetime.now', 'datetime.datetime.utcnow', 'datetime.datetime.today', 'datetime.date.today',
+]);
+/** Calls that make a fixed point in time from constant arguments. */
+const FIXED_TIME_CALLS: ReadonlySet<string> = new Set([
+  'datetime.datetime', 'datetime.date', 'datetime.datetime.fromisoformat', 'datetime.date.fromisoformat', 'datetime.datetime.strptime',
+  'datetime.datetime.fromtimestamp', 'datetime.date.fromtimestamp',
+]);
+const ENV_GETTERS: ReadonlySet<string> = new Set(['os.environ.get', 'os.getenv']);
+const EXIT_CALLS: ReadonlySet<string> = new Set(['sys.exit', 'exit', 'quit', 'os._exit', 'os.abort']);
+/** Nodes looked at in one branch test; a longer test is cut there. */
+const MAX_TEST_NODES = 500;
 const COMMAND_SINKS: ReadonlySet<string> = new Set([
   'os.system', 'os.popen', 'os.execl', 'os.execle', 'os.execlp', 'os.execlpe', 'os.execv', 'os.execve', 'os.execvp', 'os.execvpe',
   'os.spawnl', 'os.spawnle', 'os.spawnlp', 'os.spawnlpe', 'os.spawnv', 'os.spawnve', 'os.spawnvp', 'os.spawnvpe',
@@ -279,12 +301,15 @@ class Analysis {
   private readonly partials = new Map<PyNode, string>();
   private dynamicExec: PyNode | undefined;
   private chmodExec: PyNode | undefined;
+  private readonly gates = new Gates();
+  private readonly testKindMemo = new Map<PyNode, GateKind[]>();
 
   constructor(source: string) {
     this.source = source;
   }
 
   hit(issue: RuleIssue, n: PyNode | undefined, excerpt?: string): void {
+    if (GATED_ISSUES.has(issue)) this.danger(n);
     if (this.out.has(issue)) return;
     const start = n?.start ?? 0;
     this.out.add(issue, n?.line, excerpt ?? this.source.slice(start, Math.min(n?.end ?? start, start + 160)));
@@ -300,6 +325,7 @@ class Analysis {
 
   /** Evidence of a capability at a node (T-E15). */
   private cap(cap: Capability, n: PyNode): void {
+    if (GATED_CAPS.has(cap)) this.danger(n);
     this.out.capability(cap, n.line, this.source.slice(n.start, Math.min(n.end, n.start + 160)));
   }
 
@@ -355,6 +381,128 @@ class Analysis {
     return (method === 'items' || method === 'values') && this.isEnviron(field(fn, 'object'), d + 1);
   }
 
+  /** A string fixed in code or built from pieces: credential and persistence paths (T-E15), sandbox artifacts (T-E10). */
+  private strings(value: string, n: PyNode): void {
+    this.out.strings(value, n.line);
+    if (value === '') return;
+    // An artifact written out in full is reported by the text rules; here only one built from pieces.
+    if (isSandboxArtifact(value) && !this.source.includes(value)) this.hit('py.sandbox-detection', n);
+    if (!this.gates.empty && this.gates.at(n.start).size > 0 && pathCapabilities(value).some((c) => GATED_CAPS.has(c))) this.danger(n);
+  }
+
+  /** Dangerous behavior at a node, reported again when a time or environment test decides whether it runs. */
+  private danger(n: PyNode | undefined): void {
+    if (n === undefined || this.gates.empty) return;
+    const kinds = this.gates.at(n.start);
+    if (kinds.has('time')) this.hit('py.time-bomb', n);
+    if (kinds.has('environment')) this.hit('py.environment-gated', n);
+  }
+
+  // Between the passes (all bindings known): branches decided by a time or environment test (T-E10, T-E11).
+  private findGates(n: PyNode): void {
+    switch (n.type) {
+      case 'if_statement':
+      case 'elif_clause': {
+        const test = field(n, 'condition');
+        for (const kind of this.testKinds(test)) this.gates.add(test?.end, n.end, kind);
+        break;
+      }
+      case 'conditional_expression':
+        // `a if test else b`: the test sits between the branches, so the whole expression is decided by it.
+        for (const kind of this.testKinds(n.children[1])) this.gates.add(n.start, n.end, kind);
+        break;
+      case 'boolean_operator': {
+        const left = field(n, 'left');
+        for (const kind of this.testKinds(left)) this.gates.add(left?.end, n.end, kind);
+        break;
+      }
+      case 'module':
+      case 'block':
+        // `if test: return` decides whether the rest of the block runs.
+        for (const s of n.children) {
+          if (s.type !== 'if_statement' || !this.exits(field(s, 'consequence'))) continue;
+          for (const kind of this.testKinds(field(s, 'condition'))) this.gates.add(s.end, n.end, kind);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** return, raise, sys.exit() and friends, or a block that ends with one. */
+  private exits(s: PyNode | undefined): boolean {
+    if (s?.type === 'return_statement' || s?.type === 'raise_statement') return true;
+    if (s?.type === 'block') return this.exits(s.children.filter((c) => c.type !== 'comment').at(-1));
+    const call = s?.type === 'expression_statement' ? s.children[0] : undefined;
+    const ref = call?.type === 'call' ? this.resolve(field(call, 'function')) : undefined;
+    return ref !== undefined && EXIT_CALLS.has(qualified(ref));
+  }
+
+  /**
+   * What a branch test looks at: the current time and a fixed date (time.time() > 1798761600,
+   * datetime.now() > datetime(2027, 1, 1), date.today().year >= 2027), or the environment (a CI variable, a
+   * sandbox artifact). Constant bindings are followed a few hops.
+   */
+  private testKinds(test: PyNode | undefined): GateKind[] {
+    if (test === undefined) return [];
+    const known = this.testKindMemo.get(test);
+    if (known !== undefined) return known;
+    let now = false;
+    let fixedTime = false;
+    let yearGetter = false;
+    let year = false;
+    let env = false;
+    let budget = MAX_TEST_NODES;
+    const stack: [PyNode, number][] = [[test, 0]];
+    for (let top = stack.pop(); top !== undefined && budget-- > 0; top = stack.pop()) {
+      const [n, hops] = top;
+      const c = n.type === 'attribute' ? undefined : this.value(n);
+      if (typeof c?.v === 'number') {
+        if (isAbsoluteTime(c.v)) fixedTime = true;
+        if (isYear(c.v)) year = true;
+      } else if (typeof c?.v === 'string' && isSandboxArtifact(c.v)) env = true;
+      switch (n.type) {
+        case 'identifier': {
+          const init = hops < 3 ? this.scope.constInit(n.text ?? '') : undefined;
+          if (init !== undefined) stack.push([init, hops + 1]);
+          break;
+        }
+        case 'call': {
+          const ref = this.resolve(field(n, 'function'));
+          const name = ref === undefined ? '' : qualified(ref);
+          const args = positional(field(n, 'arguments'));
+          if (NOW_CALLS.has(name)) now = true;
+          else if (FIXED_TIME_CALLS.has(name) && args.length > 0 && args.every((a) => this.value(a) !== undefined)) fixedTime = true;
+          else if (ENV_GETTERS.has(name) && CI_ENV_VARS.has(String(this.value(args[0])?.v))) env = true;
+          break;
+        }
+        case 'attribute':
+          if (field(n, 'attribute')?.text === 'year') yearGetter = true;
+          break;
+        case 'comparison_operator':
+          // 'CI' in os.environ, 'CI' not in os.environ
+          if (n.children.some((x) => this.isEnvironRef(x)) && n.children.some((x) => CI_ENV_VARS.has(String(this.value(x)?.v)))) env = true;
+          break;
+        case 'subscript':
+          if (this.isEnvironRef(field(n, 'value')) && CI_ENV_VARS.has(String(this.value(field(n, 'subscript'))?.v))) env = true;
+          break;
+        default:
+          break;
+      }
+      for (const ch of n.children) stack.push([ch, hops]);
+    }
+    const kinds: GateKind[] = [];
+    if (now && (fixedTime || (yearGetter && year))) kinds.push('time');
+    if (env) kinds.push('environment');
+    this.testKindMemo.set(test, kinds);
+    return kinds;
+  }
+
+  private isEnvironRef(n: PyNode | undefined): boolean {
+    const ref = this.resolve(n);
+    return ref !== undefined && qualified(ref) === 'os.environ';
+  }
+
   /**
    * The string an expression builds, with the parts that cannot be known left out:
    * `Path.home() / '.ssh' / 'id_rsa'` gives "/.ssh/id_rsa", `os.path.join(home, '.aws')` gives "//.aws".
@@ -385,6 +533,7 @@ class Analysis {
 
   run(nodes: readonly PyNode[]): void {
     for (const n of nodes) this.collect(n);
+    for (const n of nodes) this.findGates(n);
     for (const n of nodes) this.inspect(n);
     if (this.network && (this.dynamicExec !== undefined || (this.write && this.chmodExec !== undefined))) {
       this.hit('py.download-and-execute', this.dynamicExec ?? this.chmodExec);
@@ -492,7 +641,7 @@ class Analysis {
       }
       case 'binary_operator':
         // A path assembled from pieces, some unknown: Path.home() / '.ssh' / name (T-E15).
-        if ((n.op === '+' || n.op === '/') && !this.pathOperands.has(n)) this.out.strings(this.partial(n), n.line);
+        if ((n.op === '+' || n.op === '/') && !this.pathOperands.has(n)) this.strings(this.partial(n), n);
         // XOR decoding loops: chr(ord(c) ^ key). The result cannot be folded statically (T-E1).
         if (n.op === '^' && [field(n, 'left'), field(n, 'right')].some(isOrdCall)) this.hit('py.undecodable-obfuscation', n);
         break;
@@ -501,7 +650,7 @@ class Analysis {
         const v = this.value(n);
         if (typeof v?.v === 'string') {
           this.out.encodedLiteral(v.v, n.line);
-          this.out.strings(v.v, n.line);
+          this.strings(v.v, n);
         }
         break;
       }
@@ -531,11 +680,12 @@ class Analysis {
         this.network = true;
         this.cap('network', n);
       } else if (ref.kind === 'module') this.capability(ref.module, n);
-      if (PATH_JOINS.has(name)) this.out.strings(this.partial(n), n.line);
+      if (PATH_JOINS.has(name)) this.strings(this.partial(n), n);
+      if (TREE_REMOVES.has(name)) this.danger(n);
       const sendsEnv = ENV_DUMPS.has(name) || (ref.kind === 'module' && NET_MODULES.has(moduleBase(ref.module)));
       if (sendsEnv && argValues(args).some((a) => this.isEnviron(a))) this.cap('secrets', n);
     }
-    if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.out.strings(this.partial(n), n.line);
+    if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.strings(this.partial(n), n);
     const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
     if (method === 'write_bytes' || method === 'write_text') this.write = true;
     if (method === 'chmod' || method === 'fchmod' || method === 'lchmod') this.chmodSink(n, pos.at(-1) ?? keyword(args, 'mode'));

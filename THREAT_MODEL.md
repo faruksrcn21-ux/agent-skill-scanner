@@ -204,3 +204,10 @@ Bu kutuların hepsi işaretlenmeden v0.1 yayınlanmaz.
 - [x] Lockfile, trusted publishing, provenance, 2FA, `SECURITY.md` (T-H1, T-H2, T-H5) — package-lock.json, .github/workflows/release.yml (OIDC trusted publisher, `--provenance`, npm-publish environment with a required reviewer, v* tags only), npm account 2FA, package set to refuse bypass-2FA tokens, SECURITY.md
 - [x] Test örnekleri etkisizleştirilmiş (T-J2) — test/guard/defanged-fixtures.test.ts (tüm URLler example.invalid)
 - [x] Her kuralın en az bir pozitif ve bir negatif testi var — test/guard/finding-coverage.test.ts (her bulgu kodu en az bir testte); negatif testler modül testlerinde
+
+## 6. v0.2 kontrol listesi
+
+- [ ] Dosya bir kez açılır, analiz bellekteki kopya üzerinde yapılır (T-C7)
+- [ ] Registry'den indirme: yalnızca HTTPS, hash doğrulama, yönlendirme ve SSRF korumaları (T-D1, T-D2, T-D3)
+- [x] Çok dilli injection kuralları TR / AR / EN (T-E8) — v0.1 ile geldi: src/rules/text/instructions.ts, test/rules/instructions.test.ts
+- [x] Ortam algılama ve zaman bombası (T-E10, T-E11) — src/rules/code/gates.ts, test/rules/gates.test.ts; kararlar ve bilinen açıklar docs/plans/2026-12-15-v0.2.md

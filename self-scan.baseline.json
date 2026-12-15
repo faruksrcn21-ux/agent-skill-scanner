@@ -20,6 +20,11 @@
       "code": "text.conceal-from-user",
       "location": "package/dist/rules/text/instructions.js",
       "reason": "Detection patterns of the conceal-from-user rule (T-E9) contain the phrases they detect."
+    },
+    {
+      "code": "shell.sandbox-detection",
+      "location": "package/dist/rules/code/gates.js",
+      "reason": "The sandbox-artifact pattern of the environment-detection rule (T-E10) lists the container, virtual machine and analysis-tool names it detects; it is matched against scanned text and never used to inspect the host."
     }
   ]
 }

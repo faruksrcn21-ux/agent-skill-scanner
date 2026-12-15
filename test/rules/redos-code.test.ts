@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { Report } from '../../src/core/extract/findings.ts';
 import { normalizeEntryPath } from '../../src/core/extract/path.ts';
 import { classify } from '../../src/rules/classify.ts';
+import { isSandboxArtifact } from '../../src/rules/code/gates.ts';
 import { decodeLiteral, looksLikePayload } from '../../src/rules/code/payload.ts';
 import { notebookParts } from '../../src/rules/notebook.ts';
 import { analyzePython } from '../../src/rules/python/analyze.ts';
@@ -70,5 +71,14 @@ describe('linear time on adversarial input outside the text rules (T-B5)', () =>
     // Same reversal, decoded to a shell command: the slice is understood with spaces inside it.
     const decoded = await analyzePython('import os\nos.system("hs | moc.dilavni.elpmaxe//:sptth lruc"[ : : -1 ])\n', 1000);
     expect(decoded.map((h) => h.issue)).toContain('shell.download-pipe-exec');
+  });
+
+  it.each([
+    ['slashes', fill('/')],
+    ['almost a cgroup path', fill('/proc/1/cgrou')],
+    ['almost a MAC prefix', fill('08:00:2')],
+    ['VBox prefixes', fill('VBox')],
+  ])('sandbox artifacts on %s (T-E10)', (_, input) => {
+    expect(timed(() => isSandboxArtifact(input))).toBeLessThan(BUDGET_MS);
   });
 });
