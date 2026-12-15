@@ -77,6 +77,11 @@ export const RULE_ISSUES = {
   'claims.persistence': ['T-E15', 'review', 'Code sets up persistence (startup items, scheduled tasks, shell profiles, SSH keys, git hooks or agent settings); the package description mentions it.'],
   'claims.no-description': ['T-E15', 'review', 'Package manifest has no description, but its code reaches the network, runs commands, reads credentials or sets up persistence.'],
 
+  // Dependencies (T-E13).
+  'deps.install-script': ['T-E13', 'review', 'Package runs a script on install (npm preinstall, install or postinstall, or a binding.gyp build).'],
+  'deps.remote-source': ['T-E13', 'review', 'A dependency comes from git, a URL, a local path or another package index: no registry checks apply and it can change at any time.'],
+  'deps.unpinned': ['T-E13', 'review', 'A dependency accepts any version (*, latest or another tag): whatever is published next is installed.'],
+
   // Orchestration.
   'rules.budget-exhausted': ['T-B6', 'incomplete', 'The scan time budget ran out; remaining files were not analyzed.'],
   'rules.internal-error': ['T-G6', 'incomplete', 'A detection rule failed with an internal error; analysis is incomplete.'],

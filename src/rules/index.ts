@@ -10,6 +10,7 @@ import { pyprojectManifest } from './claims/pyproject.ts';
 import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
 import { CodeAnalyzer, type CodeLanguage } from './code/index.ts';
+import { isRequirementsFile, packageDeps, requirementsDeps } from './deps.ts';
 import { notebookParts } from './notebook.ts';
 import { type Hit, RuleSink } from './sink.ts';
 import { scanInstructions } from './text/instructions.ts';
@@ -78,6 +79,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
     return;
   }
   for (const issue of c.issues) sink.add(issue, path);
+  if (/(?:^|\/)binding\.gyp$/i.test(path)) sink.add('deps.install-script', path); // T-E13: npm builds it on install
   const { kind, text } = c;
   const isCode = kind !== 'markdown' && kind !== 'text';
   sink.addHits(scanUnicode(text, isCode), path);
@@ -105,9 +107,12 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       addEvidence(ctx, path, shellCapabilities(md.code), true);
       break;
     }
-    case 'json':
-      manifest(await parsed(parser.parseJson(text)));
+    case 'json': {
+      const value = await parsed(parser.parseJson(text));
+      manifest(value);
+      if (manifestKind(path) === 'package') sink.addHits(packageDeps(value), path); // T-E13
       break;
+    }
     case 'yaml':
       await parsed(parser.parseYaml(text));
       break;
@@ -123,6 +128,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       break;
     case 'text':
       if (manifestKind(path) === 'pyproject') manifest(pyprojectManifest(text));
+      if (isRequirementsFile(path)) sink.addHits(requirementsDeps(text), path); // T-E13
       break;
   }
 }

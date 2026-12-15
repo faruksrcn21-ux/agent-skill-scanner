@@ -5,6 +5,7 @@ import { Report } from '../../src/core/extract/findings.ts';
 import { normalizeEntryPath } from '../../src/core/extract/path.ts';
 import { classify } from '../../src/rules/classify.ts';
 import { isSandboxArtifact } from '../../src/rules/code/gates.ts';
+import { npmSpecIssue, requirementsDeps } from '../../src/rules/deps.ts';
 import { decodeLiteral, looksLikePayload } from '../../src/rules/code/payload.ts';
 import { notebookParts } from '../../src/rules/notebook.ts';
 import { analyzePython } from '../../src/rules/python/analyze.ts';
@@ -80,5 +81,20 @@ describe('linear time on adversarial input outside the text rules (T-B5)', () =>
     ['VBox prefixes', fill('VBox')],
   ])('sandbox artifacts on %s (T-E10)', (_, input) => {
     expect(timed(() => isSandboxArtifact(input))).toBeLessThan(BUDGET_MS);
+  });
+
+  it.each([
+    ['a name and spaces without @', `a${' '.repeat(1_000_000)}`],
+    ['a name, a bracket and spaces', `a[${' '.repeat(1_000_000)}`],
+    ['continued lines', '\\\n'.repeat(300_000)],
+    ['hashes', `x${' #'.repeat(500_000)}`],
+    ['option-like words', ' --index'.repeat(150_000)],
+  ])('requirements lines on %s (T-E13)', (_, input) => {
+    expect(timed(() => requirementsDeps(input))).toBeLessThan(BUDGET_MS);
+  });
+
+  it('npm specs on long inputs (T-E13)', () => {
+    expect(timed(() => npmSpecIssue(`${'a.'.repeat(500_000)}`))).toBeLessThan(BUDGET_MS);
+    expect(timed(() => npmSpecIssue(' || '.repeat(250_000)))).toBeLessThan(BUDGET_MS);
   });
 });

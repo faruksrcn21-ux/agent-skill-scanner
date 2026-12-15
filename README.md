@@ -156,6 +156,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | JavaScript / TypeScript  | Dynamic `eval`, obfuscated API names, hidden encoded payloads, download-and-execute (`js.*`)   |
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
 | Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
+| Dependencies             | Install scripts (`postinstall`, `binding.gyp`), dependencies from git, URLs, local paths or other package indexes, versions that accept anything (`*`, `latest`) (`deps.*`) |
 | Files                    | Executables, unknown binaries, content that does not match its extension, minified code (`file.*`) |
 | Archives and limits      | Path traversal, links, zip bombs, size, count, depth and time limits (`extract.*`, `rules.budget-exhausted`) |
 
@@ -168,7 +169,9 @@ notebooks and code blocks inside markdown are analyzed too.
   missed. Time bombs and environment checks are found in `if` / ternary / `&&` tests and early returns of
   JavaScript and Python, not in shell scripts or timers. Rug pulls, split payloads across dependencies and
   name squatting (T-E12 to T-E14) are planned for later versions.
-- Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`.
+- Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
+  declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
+  `setup.py`, and no list of known malicious packages is consulted.
 - Default limits: 5 MiB per file, 5000 files, 200 MiB in total, 5 minutes per scan. Anything over a limit is
   reported as `INCOMPLETE`, not skipped silently.
 
