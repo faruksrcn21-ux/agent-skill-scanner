@@ -16,6 +16,11 @@ export interface Limits {
    * so small, highly repetitive files do not trip it.
    */
   readonly ratioFloorBytes: number;
+  /**
+   * T-E3 / T-B3: how many archive levels are opened, the outer one included (1 = archives inside the package
+   * are not opened). Every level shares the outer budgets: entry count, total size and compression ratio.
+   */
+  readonly maxArchiveDepth: number;
   /** T-B1: maximum size of one tar metadata record (pax header, GNU long name). */
   readonly maxMetadataBytes: number;
   /** T-B4: maximum nesting depth of parsed data (YAML / JSON). */
@@ -53,6 +58,7 @@ export const DEFAULT_LIMITS: Limits = Object.freeze({
   maxTotalBytes: 200 * MiB,
   maxCompressionRatio: 100,
   ratioFloorBytes: 1 * MiB,
+  maxArchiveDepth: 3,
   maxMetadataBytes: 64 * 1024,
   maxDataDepth: 64,
   maxDataNodes: 100_000,

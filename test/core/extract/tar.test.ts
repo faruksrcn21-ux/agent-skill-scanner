@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extractArchive } from '../../../src/core/extract/index.ts';
+import { resolveLimits } from '../../../src/core/limits/index.ts';
 import { enc, gzip, paxRecord, tar, zip } from '../../helpers/archives.ts';
 import { codes, findingFor, paths, text } from './util.ts';
 
@@ -107,9 +108,10 @@ describe('tar: paths and entry types', () => {
     expect(r.complete).toBe(false);
   });
 
-  it('T-E3 reports nested archives as not analyzed', () => {
+  it('T-E3 reports nested archives as not analyzed when nesting is off', () => {
     const inner = zip([{ name: 'a.txt', data: 'x' }]);
-    const r = extractArchive(tar([{ name: 'inner.zip', data: inner }, { name: 'inner.tgz', data: gzip(tar([])) }]));
+    const off = resolveLimits({ maxArchiveDepth: 1 });
+    const r = extractArchive(tar([{ name: 'inner.zip', data: inner }, { name: 'inner.tgz', data: gzip(tar([])) }]), off);
     expect(codes(r)).toEqual(['extract.nested-archive', 'extract.nested-archive']);
     expect(r.complete).toBe(false);
   });

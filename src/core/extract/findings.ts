@@ -48,10 +48,18 @@ export const EXTRACT_ISSUES = {
 export type ExtractIssue = keyof typeof EXTRACT_ISSUES;
 
 export class Report {
-  readonly findings: Finding[] = [];
+  readonly findings: Finding[];
+  /** Path of the nested archive this report is for (T-E3): locations become "<archive>!/<entry>". */
+  private readonly archive: string | undefined;
 
-  add(issue: ExtractIssue, untrustedLocation?: string): void {
+  constructor(findings: Finding[] = [], archive?: string) {
+    this.findings = findings;
+    this.archive = archive;
+  }
+
+  add(issue: ExtractIssue, entry?: string): void {
     const [threatId, severity, message] = EXTRACT_ISSUES[issue];
+    const untrustedLocation = this.archive === undefined ? entry : entry === undefined ? this.archive : `${this.archive}!/${entry}`;
     const base = { code: `extract.${issue}`, threatId, severity, message };
     this.findings.push(Object.freeze(untrustedLocation === undefined ? base : { ...base, untrustedLocation }));
   }

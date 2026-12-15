@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extractArchive } from '../../../src/core/extract/index.ts';
+import { resolveLimits } from '../../../src/core/limits/index.ts';
 import { enc, tar, unicodePathExtra, zip } from '../../helpers/archives.ts';
 import { codes, findingFor, paths, text } from './util.ts';
 
@@ -94,7 +95,7 @@ describe('zip: paths and entry types', () => {
   });
 
   it('T-E3 reports nested archives', () => {
-    const r = extractArchive(zip([{ name: 'vendor.tar', data: tar([{ name: 'a', data: 'x' }]), method: 0 }]));
+    const r = extractArchive(zip([{ name: 'vendor.tar', data: tar([{ name: 'a', data: 'x' }]), method: 0 }]), resolveLimits({ maxArchiveDepth: 1 }));
     expect(findingFor(r, 'extract.nested-archive')).toMatchObject({ severity: 'incomplete', threatId: 'T-E3' });
   });
 });

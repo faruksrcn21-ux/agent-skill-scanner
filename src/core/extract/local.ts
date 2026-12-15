@@ -32,7 +32,7 @@ import { DEFAULT_LIMITS, type Limits } from '../limits/index.ts';
 import type { Finding } from '../types.ts';
 import { type EntryKind, ExtractContext, type ExtractedFile } from './context.ts';
 import { sniff } from './format.ts';
-import { extractArchive } from './index.ts';
+import { extractArchive, openArchive } from './index.ts';
 
 export type LocalKind = 'directory' | 'archive' | 'file';
 
@@ -256,7 +256,7 @@ function readFileTarget(target: string, st: BigIntStats, ctx: ExtractContext): L
 
 export function readLocal(target: string, limits: Limits = DEFAULT_LIMITS, probe?: Probe): LocalResult {
   // No compression on disk: the ratio check (T-B3) does not apply, the total size limit still does.
-  const ctx = new ExtractContext(limits, Number.MAX_SAFE_INTEGER);
+  const ctx = new ExtractContext(limits, Number.MAX_SAFE_INTEGER, openArchive);
   let kind: LocalKind | null = null;
   try {
     let st: BigIntStats | undefined;

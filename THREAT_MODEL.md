@@ -70,7 +70,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 |---|---|---|---|
 | T-B1 | Dev dosyalar | Dosya başına boyut limiti (varsayılan 5 MB); aşan dosya `INCOMPLETE` bulgusu üretir, atlanmaz | v0.1 |
 | T-B2 | Çok sayıda dosya | Paket başına dosya sayısı limiti (varsayılan 5000) | v0.1 |
-| T-B3 | Zip bomb | Açma sırasında akış halinde sayma; toplam boyut ve sıkıştırma oranı limiti (ör. > 100:1 → dur) | v0.1 |
+| T-B3 | Zip bomb | Açma sırasında akış halinde sayma; toplam boyut ve sıkıştırma oranı limiti (ör. > 100:1 → dur). Paket içindeki arşivler en fazla 3 seviyeye kadar (dış arşiv dahil) bellekte açılır ve dış arşivle aynı bütçeyi paylaşır: iç içe bomba da aynı limitlere takılır; açılamayan ya da derinlik sınırını aşan arşiv INCOMPLETE | v0.1 |
 | T-B4 | Aşırı iç içe kod (parser stack overflow) | AST derinlik limiti; aşılırsa bulgu | v0.1 |
 | T-B5 | ReDoS: kuralları kilitleyen özel metin | Tüm regex'ler CI'da `recheck` ile felaket geri izleme açısından test edilir; satır uzunluğu limiti; kural başına zaman bütçesi | v0.1 |
 | T-B6 | Genel zaman aşımı | Dosya başına ve toplam süre bütçesi; worker öldürülür, `INCOMPLETE` döner | v0.1 |

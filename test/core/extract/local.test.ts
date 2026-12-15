@@ -93,8 +93,15 @@ describe('readLocal: directories', () => {
     expect(codes(r)).toEqual(['extract.total-size-exceeded']);
   });
 
-  it('reports archives inside the package as not analyzed (T-E3)', () => {
+  it('opens archives inside the package (T-E3)', () => {
     const r = readLocal(tree({ 'bundle.zip': zip([{ name: 'x.txt', data: enc('x') }]) }));
+    expect(paths(r)).toEqual(['bundle.zip', 'bundle.zip!/x.txt']);
+    expect(codes(r)).toEqual([]);
+    expect(r.complete).toBe(true);
+  });
+
+  it('reports archives inside the package as not analyzed when nesting is off (T-E3)', () => {
+    const r = readLocal(tree({ 'bundle.zip': zip([{ name: 'x.txt', data: enc('x') }]) }), resolveLimits({ maxArchiveDepth: 1 }));
     expect(codes(r)).toEqual(['extract.nested-archive']);
     expect(r.complete).toBe(false);
   });

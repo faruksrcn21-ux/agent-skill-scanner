@@ -29,29 +29,66 @@ export interface ExtractedFile {
   readonly data: Uint8Array;
 }
 
+/** Opens an archive into a context (index.ts passes its reader here, so this module imports no reader). */
+export type Opener = (input: Uint8Array, ctx: ExtractContext) => unknown;
+
+/** Budgets of one whole extraction, shared by every nested archive in it (T-B2, T-B3). */
+interface Budget {
+  entries: number;
+  bytes: number;
+  stopped: boolean;
+}
+
 export class ExtractContext {
-  readonly report = new Report();
-  readonly files: ExtractedFile[] = [];
+  readonly report: Report;
+  /** Shared with nested contexts: one list for the whole package. */
+  readonly files: ExtractedFile[];
   private readonly registry = new PathRegistry();
-  private entryCount = 0;
   private readonly links: PendingLink[] = [];
   /** An entry path had ".." segments: through a link it could land anywhere (T-C3). */
   private dotDotEntry = false;
-  private totalBytes = 0;
-  /** Set when extraction had to stop early; the rest of the input was not analyzed. */
-  stopped = false;
+  private readonly budget: Budget;
 
   readonly limits: Limits;
   /** Size of the original (compressed) input, for the overall ratio check (T-B3). */
   private readonly inputLength: number;
+  private readonly opener: Opener | undefined;
+  /** Archive level: 1 for the outer archive (T-E3). */
+  private readonly depth: number;
+  /** Prefix of every path in this archive: "" outside, "<archive path>!/" inside a nested one. */
+  private readonly base: string;
 
-  constructor(limits: Limits, inputLength: number) {
+  constructor(limits: Limits, inputLength: number, opener?: Opener, parent?: { readonly ctx: ExtractContext; readonly path: string }) {
     this.limits = limits;
     this.inputLength = inputLength;
+    this.opener = opener;
+    if (parent === undefined) {
+      this.report = new Report();
+      this.files = [];
+      this.budget = { entries: 0, bytes: 0, stopped: false };
+      this.depth = 1;
+      this.base = '';
+    } else {
+      const archive = parent.ctx.base + parent.path;
+      this.report = new Report(parent.ctx.report.findings, archive);
+      this.files = parent.ctx.files;
+      this.budget = parent.ctx.budget;
+      this.depth = parent.ctx.depth + 1;
+      this.base = `${archive}!/`;
+    }
+  }
+
+  /** Set when extraction had to stop early; the rest of the input (every level) was not analyzed. */
+  get stopped(): boolean {
+    return this.budget.stopped;
+  }
+
+  set stopped(value: boolean) {
+    this.budget.stopped = value;
   }
 
   get remainingBytes(): number {
-    return this.limits.maxTotalBytes - this.totalBytes;
+    return this.limits.maxTotalBytes - this.budget.bytes;
   }
 
   stop(issue: 'total-size-exceeded' | 'compression-ratio-exceeded' | 'overlapping-entries' | 'file-count-exceeded'): void {
@@ -66,8 +103,8 @@ export class ExtractContext {
    */
   entry(raw: string, kind: EntryKind, load?: () => Uint8Array | null, linkTarget?: () => Uint8Array | null): void {
     if (this.stopped) return;
-    this.entryCount++;
-    if (this.entryCount > this.limits.maxFileCount) {
+    this.budget.entries++;
+    if (this.budget.entries > this.limits.maxFileCount) {
       this.stop('file-count-exceeded'); // T-B2
       return;
     }
@@ -93,8 +130,28 @@ export class ExtractContext {
 
     const data = load();
     if (data === null || this.stopped || !this.account(data.length)) return;
-    if (sniff(data, false) !== null) this.report.add('nested-archive', raw); // T-E3
-    this.files.push(Object.freeze({ path, data }));
+    this.files.push(Object.freeze({ path: this.base + path, data }));
+    const format = sniff(data, false);
+    if (format !== null) this.nested(path, raw, data, format === 'other-archive'); // T-E3
+  }
+
+  /**
+   * T-E3: opens an archive found inside this one, in memory, under the same budgets (T-B2, T-B3). Beyond
+   * maxArchiveDepth, or in a format that cannot be read, it is reported as not analyzed.
+   */
+  private nested(path: string, raw: string, data: Uint8Array, unreadable: boolean): void {
+    if (unreadable || this.opener === undefined || this.depth >= this.limits.maxArchiveDepth) {
+      this.report.add('nested-archive', raw);
+      return;
+    }
+    const child = new ExtractContext(this.limits, this.inputLength, this.opener, { ctx: this, path });
+    try {
+      this.opener(data, child);
+      child.finish();
+    } catch {
+      child.report.add('internal-error'); // T-G6
+      child.stopped = true;
+    }
   }
 
   /**
@@ -121,7 +178,7 @@ export class ExtractContext {
 
   /** Adds extracted bytes to the total budget and the overall ratio check (T-B3). */
   private account(bytes: number): boolean {
-    const next = this.totalBytes + bytes;
+    const next = this.budget.bytes + bytes;
     if (next > this.limits.maxTotalBytes) {
       this.stop('total-size-exceeded');
       return false;
@@ -130,7 +187,7 @@ export class ExtractContext {
       this.stop('compression-ratio-exceeded');
       return false;
     }
-    this.totalBytes = next;
+    this.budget.bytes = next;
     return true;
   }
 }

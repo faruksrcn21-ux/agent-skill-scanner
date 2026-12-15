@@ -31,16 +31,19 @@ export interface ExtractResult {
 function gunzipBounded(input: Uint8Array, ctx: ExtractContext): Uint8Array | null {
   const { limits } = ctx;
   const ratioCap = Math.max(limits.ratioFloorBytes, input.length * limits.maxCompressionRatio);
+  // What earlier files left of the total (T-E3); at 0, zlibCap still asks for one byte and the cap is hit.
+  const sizeCap = ctx.remainingBytes;
   try {
-    return gunzipSync(input, { maxOutputLength: zlibCap(Math.min(ratioCap, limits.maxTotalBytes)) });
+    return gunzipSync(input, { maxOutputLength: zlibCap(Math.min(ratioCap, sizeCap)) });
   } catch (err) {
     if (!isOutputTooLarge(err)) ctx.report.add('corrupt');
-    else ctx.stop(ratioCap < limits.maxTotalBytes ? 'compression-ratio-exceeded' : 'total-size-exceeded');
+    else ctx.stop(ratioCap < sizeCap ? 'compression-ratio-exceeded' : 'total-size-exceeded');
     return null;
   }
 }
 
-function run(input: Uint8Array, ctx: ExtractContext): ArchiveFormat | null {
+/** Reads an archive into a context; also opens archives nested in it (T-E3). */
+export function openArchive(input: Uint8Array, ctx: ExtractContext): ArchiveFormat | null {
   if (input.length > ctx.limits.maxInputBytes) {
     ctx.report.add('input-too-large'); // T-B1
     return null;
@@ -69,10 +72,10 @@ function run(input: Uint8Array, ctx: ExtractContext): ArchiveFormat | null {
 }
 
 export function extractArchive(input: Uint8Array, limits: Limits = DEFAULT_LIMITS): ExtractResult {
-  const ctx = new ExtractContext(limits, input.length);
+  const ctx = new ExtractContext(limits, input.length, openArchive);
   let format: ArchiveFormat | null = null;
   try {
-    format = run(input, ctx);
+    format = openArchive(input, ctx);
   } catch {
     // T-G6: an unexpected error is never a clean result.
     ctx.report.add('internal-error');
