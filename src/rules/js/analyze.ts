@@ -514,6 +514,8 @@ class Analysis {
   private dynamicExec: AstNode | undefined;
   private chmodExec: AstNode | undefined;
   private readonly gates = new Gates();
+  /** Expressions whose value is thrown away (expression statements). */
+  private readonly discarded = new Set<AstNode>();
   private readonly testKindMemo = new Map<AstNode, GateKind[]>();
 
   constructor(source: string) {
@@ -621,6 +623,12 @@ class Analysis {
   // Pass 2: sinks, obfuscation and capabilities.
   private inspect(n: AstNode): void {
     switch (n.type) {
+      case 'ExpressionStatement': {
+        // A value nobody keeps: new vm.Script(src) here only compiles src (a syntax check), it cannot run it.
+        const expression = child(n, 'expression');
+        if (expression !== undefined) this.discarded.add(expression);
+        break;
+      }
       case 'CallExpression':
       case 'OptionalCallExpression':
       case 'NewExpression':
@@ -784,7 +792,9 @@ class Analysis {
     if (module === 'path' && PATH_JOINS.has(member)) this.strings(this.partial(n), n);
     // A recursive delete is dangerous behind a time or environment test (a wiper).
     if ((module === 'fs' || module === 'fs/promises') && FS_REMOVE.has(member.replace(/^promises\./, '')) && hasRecursiveOption(args[1])) this.danger(n);
-    if (module === 'vm' && VM_EVAL.has(member)) this.evalSink(n, args.slice(0, 1));
+    if (module === 'vm' && VM_EVAL.has(member)) {
+      if (!(member === 'Script' && isNew && this.discarded.has(n))) this.evalSink(n, args.slice(0, 1));
+    }
     else if (module === 'worker_threads' && member === 'Worker' && isNew && hasEvalOption(args[1])) this.evalSink(n, args.slice(0, 1));
     else if (module === 'child_process' && CP_EXEC.has(member)) this.commandSink(n, args[0]);
     else if ((module === 'fs' || module === 'fs/promises') && FS_WRITE.has(member.replace(/^promises\./, ''))) this.write = true;

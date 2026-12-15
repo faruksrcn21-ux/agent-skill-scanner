@@ -24,6 +24,10 @@ describe('eval and friends (T-E2)', () => {
     "import vm from 'node:vm'; vm.runInNewContext(code)",
     "const { runInThisContext } = require('vm'); runInThisContext(src)",
     "import { Worker } from 'worker_threads'; new Worker(code, { eval: true })",
+    "import vm from 'node:vm'; const s = new vm.Script(code); s.runInThisContext()",
+    "import vm from 'node:vm'; new vm.Script(code).runInNewContext({})",
+    "import vm from 'node:vm'; run(new vm.Script(code))",
+    "import vm from 'node:vm'; export default new vm.Script(code)",
   ])('blocks code built at run time: %s', (src) => {
     expect(issues(src)).toContain('js.eval-dynamic');
   });
@@ -46,6 +50,15 @@ describe('eval and friends (T-E2)', () => {
 
   it('reports the line of the call', () => {
     expect(analyzeJs('const a = 1;\n\nexport const run = (s) => eval(s);\n', 'js', 1000)[0]?.line).toBe(3);
+  });
+});
+
+describe('compiling without running (T-E2)', () => {
+  it.each([
+    "import vm from 'node:vm'; try { new vm.Script(source); } catch { bad = true; }",
+    "import vm from 'node:vm'; const ok = (src) => { try { new vm.Script(src, { filename: 'x.js' }); return true; } catch { return false; } };",
+  ])('does not block a syntax check whose script is thrown away: %s', (src) => {
+    expect(issues(src)).not.toContain('js.eval-dynamic');
   });
 });
 

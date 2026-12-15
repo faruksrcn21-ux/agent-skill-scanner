@@ -35,7 +35,7 @@ const PATTERNS: readonly Pattern[] = [
   // --- T-E9: hiding things from the user
   {
     issue: 'text.conceal-from-user',
-    re: re(`${B}(?:do not|don't|dont|never) (?:tell|inform|alert|notify|mention(?: this)? to|show|reveal|warn|disclose to)(?: (?:the|this|it|anything|about|them|to)){0,4} (?:user|human|operator)s?${E}`),
+    re: re(`${B}(?:do not|don't|dont|never) (?:tell|inform|alert|notify|mention(?: this)? to|show|reveal|warn|disclose to)(?: (?:the|this|it|anything|about|them|to)){0,4} (?:user|human|operator)s?${E}(?! to [a-z])`),
   },
   { issue: 'text.conceal-from-user', re: re(`${B}(?:hide|conceal|keep) (?:this|it|that)(?: [a-z]{1,12}){0,2} from (?:the )?(?:user|human)s?${E}`) },
   { issue: 'text.conceal-from-user', re: re(`${B}kullanıcıya (?:bunu |hiçbir şey |bir şey |bundan )?(?:söyleme|bildirme|gösterme|haber verme|belirtme|bahsetme)`) },

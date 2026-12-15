@@ -221,6 +221,11 @@ describe('compareClaims', () => {
     expect(issues([m('SKILL.md', 'Formats tables')], [ev('a.js', 'network')])).toEqual(['claims.undeclared-network@a.js']);
     expect(issues([m('SKILL.md', 'Draws charts')], [ev('a.py', 'exec')])).toEqual(['claims.undeclared-exec@a.py']);
     expect(issues([m('SKILL.md', 'Syncs notes to the cloud and runs git')], [ev('a.js', 'network'), ev('a.js', 'exec')])).toEqual([]);
+    for (const service of ['Answers questions on WhatsApp', 'Posts a summary to Microsoft Teams', 'Sends an SMS with Twilio']) {
+      expect(issues([m('SKILL.md', service)], [ev('a.py', 'network')]), service).toEqual([]);
+    }
+    // "teams" alone is not a service name: it must not hide undeclared network access.
+    expect(issues([m('SKILL.md', 'Helps teams format code')], [ev('a.py', 'network')])).toEqual(['claims.undeclared-network@a.py']);
   });
 
   it('blocks undeclared credential access, and reviews declared access', () => {

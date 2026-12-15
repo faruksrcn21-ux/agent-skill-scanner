@@ -42,7 +42,7 @@ export function normalizeClaim(text: string): string {
 // A stem must start a word. Arabic words may carry a one-letter prefix and the article (و ب ل ف ك + ال).
 const KEYWORDS: Readonly<Record<Capability, readonly RegExp[]>> = {
   network: [
-    /(?<![\p{L}\p{N}])(?:network|internet|https?(?!\p{L})|urls?(?!\p{L})|web|apis?(?!\p{L})|rest(?:ful)?(?!\p{L})|graphql|fetch|download|upload|online|remote|cloud|webhook|scrap|crawl|brows|e-?mail|mail|smtp|slack|github|gitlab|discord|telegram|notion|jira|sync|socket|endpoint|proxy|dns(?!\p{L})|ftp)/u,
+    /(?<![\p{L}\p{N}])(?:network|internet|https?(?!\p{L})|urls?(?!\p{L})|web|apis?(?!\p{L})|rest(?:ful)?(?!\p{L})|graphql|fetch|download|upload|online|remote|cloud|webhook|scrap|crawl|brows|e-?mail|mail|smtp|slack|github|gitlab|discord|telegram|whatsapp|microsoft teams|twilio|sms(?!\p{L})|notion|jira|sync|socket|endpoint|proxy|dns(?!\p{L})|ftp)/u,
     /(?<![\p{L}\p{N}])(?:ağ(?:a|da|dan|i|in|la)?(?!\p{L})|internet|çevrimiçi|uzak|bulut|indir|karşiya yükle|e-?posta|senkron|eşitle|bağlan)/u,
     /(?<![\p{L}\p{N}])[وبلفك]?(?:ال)?(?:شبك|انترنت|تنزيل|تحميل|ويب|سحاب|بريد|رابط|روابط|اتصال|جلب|مزامن)/u,
     /(?:https?|wss?|ftp):\/\//u,

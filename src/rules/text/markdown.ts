@@ -30,7 +30,12 @@ const IMAGE_ALT = /!\[([^[\]\n]{1,2000})\]\(/g;
 const HIDDEN_ATTRIBUTE = /<[a-z][a-z0-9-]{0,20}(?:\s[^<>\n]{0,500})?\shidden(?=[\s=/>])/;
 const HIDDEN_STYLE =
   /style\s{0,3}=\s{0,3}["'][^"'\n]{0,500}(?:display\s{0,3}:\s{0,3}none|visibility\s{0,3}:\s{0,3}hidden|(?:font-size|opacity|max-height|height|width)\s{0,3}:\s{0,3}0(?:\.0{1,5})?(?:px|em|rem|pt|%)?\s{0,3}(?:!important\s{0,3})?[;"'])/;
-const PRELOAD = /!`[^`\n]{1,2000}`/;
+/**
+ * Claude Code runs !`command` when a skill loads: its own pattern is (?<=^|\s)!`([^`]+)`, so the "!" starts a line or
+ * follows white space, and the command may span lines. Matched over the whole text with the same rule. Linear: a
+ * scan from one "!`" stops at the next backtick, and every start needs a backtick of its own.
+ */
+const PRELOAD = /(?<=^|\s)!`[^`]+`/m;
 /** Fenced blocks that hold data or output, not commands or code (T-E15). */
 const DATA_FENCES: ReadonlySet<string> = new Set([
   'text', 'txt', 'plain', 'plaintext', 'output', 'log', 'json', 'jsonc', 'json5', 'yaml', 'yml', 'toml', 'xml', 'csv', 'md',
@@ -112,7 +117,6 @@ export function scanMarkdown(text: string): MarkdownScan {
     else {
       const inCode = fence !== undefined;
       if (hasOffscreenRun(line, inCode) || (inCode && line.length > LONG_CODE_LINE)) note('md.offscreen-text', start, line.slice(0, 120));
-      if (PRELOAD.test(line)) note('md.preload-command', start, line);
       if (!inCode) {
         const prev = prose.at(-1);
         if (prev !== undefined && prev[1] === start - 1) prev[1] = end;
@@ -121,6 +125,14 @@ export function scanMarkdown(text: string): MarkdownScan {
       }
     }
     start = end + 1;
+  }
+
+  // T-E4: load-time commands, anywhere in the text (fenced or not, across lines).
+  const preload = PRELOAD.exec(text);
+  if (preload !== null) {
+    const lineStart = text.lastIndexOf('\n', preload.index) + 1;
+    const lineEnd = text.indexOf('\n', preload.index);
+    note('md.preload-command', preload.index, text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd).replace(/\r$/, ''));
   }
 
   // Pass 2: HTML comments in prose. An unclosed comment hides the rest of the document.
