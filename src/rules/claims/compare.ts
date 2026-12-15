@@ -9,6 +9,8 @@ import { claimedCapabilities, type ManifestClaim } from './claims.ts';
 
 export interface PathEvidence extends CapEvidence {
   readonly path: string;
+  /** Seen in documentation only (T-E15): weaker than evidence from code or instructions. */
+  readonly docs?: boolean;
 }
 
 export interface ClaimHit {
@@ -16,6 +18,8 @@ export interface ClaimHit {
   readonly path: string;
   readonly line?: number;
   readonly excerpt?: string;
+  /** Every piece of evidence behind it is documentation: reported as a review. */
+  readonly docs?: boolean;
 }
 
 /** The manifests of one folder: a SKILL.md and a package.json side by side describe one thing. */
@@ -44,8 +48,9 @@ function claimsOf(folder: Folder): Set<Capability> {
   return folder.claims;
 }
 
-function hitAt(issue: RuleIssue, e: PathEvidence): ClaimHit {
+function hitAt(issue: RuleIssue, e: PathEvidence, docs = e.docs === true): ClaimHit {
   const h: { -readonly [K in keyof ClaimHit]: ClaimHit[K] } = { issue, path: e.path };
+  if (docs) h.docs = true;
   if (e.line !== undefined) h.line = e.line;
   if (e.excerpt !== undefined) h.excerpt = e.excerpt;
   return h;
@@ -67,7 +72,9 @@ function judge({ folders, evidence: ev }: Scope): ClaimHit[] {
   if (secrets !== undefined) {
     out.push(hitAt(declared('secrets') ? 'claims.secrets-access' : 'claims.undeclared-secrets', secrets));
     // Credentials plus a network channel nobody mentioned: the shape of exfiltration.
-    if (net !== undefined && !declared('network')) out.push(hitAt('claims.secrets-and-undeclared-network', secrets));
+    if (net !== undefined && !declared('network')) {
+      out.push(hitAt('claims.secrets-and-undeclared-network', secrets, secrets.docs === true && net.docs === true));
+    }
   }
   if (persistence !== undefined) {
     out.push(hitAt(declared('persistence') ? 'claims.persistence' : 'claims.undeclared-persistence', persistence));
@@ -101,7 +108,9 @@ export function compareClaims(manifests: readonly ManifestClaim[], evidence: rea
       scope = { folders: key.split(SEP).flatMap((d) => folders.get(d) ?? []), evidence: new Map() };
       scopes.set(key, scope);
     }
-    if (!scope.evidence.has(e.cap)) scope.evidence.set(e.cap, e);
+    // The first evidence of each capability, but evidence from code or instructions wins over documentation.
+    const known = scope.evidence.get(e.cap);
+    if (known === undefined || (known.docs === true && e.docs !== true)) scope.evidence.set(e.cap, e);
   }
   return [...scopes.values()].flatMap(judge);
 }

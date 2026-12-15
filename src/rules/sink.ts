@@ -100,21 +100,28 @@ export interface Hit {
   readonly excerpt?: string;
 }
 
+/** Appended to a block found only in documentation. */
+const DOCS_NOTE = 'Found in documentation, not in code or an instruction file an agent follows, so it is a review: check what it tells the reader to run.';
+
 export class RuleSink {
   readonly findings: Finding[] = [];
   private readonly seen = new Set<string>();
 
-  /** Records an issue once per file (the first occurrence), to keep reports bounded. */
-  add(issue: RuleIssue, path: string, line?: number, excerpt?: string): void {
+  /**
+   * Records an issue once per file (the first occurrence), to keep reports bounded. With `docs`, the
+   * evidence is documentation (T-E4, T-E15): a block is reported as a review, and the message says why.
+   */
+  add(issue: RuleIssue, path: string, line?: number, excerpt?: string, docs = false): void {
     const key = `${issue}\u0000${path}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
-    const [threatId, severity, message] = RULE_ISSUES[issue];
+    const [threatId, ruleSeverity, ruleMessage] = RULE_ISSUES[issue];
+    const lowered = docs && ruleSeverity === 'block';
     const f: { -readonly [K in keyof Finding]: Finding[K] } = {
       code: issue,
       threatId,
-      severity,
-      message,
+      severity: lowered ? 'review' : ruleSeverity,
+      message: lowered ? `${ruleMessage} ${DOCS_NOTE}` : ruleMessage,
       untrustedLocation: path,
     };
     if (line !== undefined) f.line = line;
@@ -122,8 +129,8 @@ export class RuleSink {
     this.findings.push(Object.freeze(f));
   }
 
-  addHits(hits: readonly Hit[], path: string, lineOffset = 0): void {
-    for (const h of hits) this.add(h.issue, path, h.line === undefined ? undefined : h.line + lineOffset, h.excerpt);
+  addHits(hits: readonly Hit[], path: string, lineOffset = 0, docs = false): void {
+    for (const h of hits) this.add(h.issue, path, h.line === undefined ? undefined : h.line + lineOffset, h.excerpt, docs);
   }
 
   /** Findings produced elsewhere (parse failures). */

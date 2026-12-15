@@ -35,9 +35,17 @@ interface Context {
   readonly evidence: PathEvidence[];
 }
 
-function addEvidence(ctx: Context, path: string, caps: readonly CapEvidence[], lines: boolean): void {
+/**
+ * T-E4, T-E15: markdown an agent does not follow as instructions (README, docs, references). Skill files,
+ * agent memory files, slash commands and subagent definitions are instructions, as is every non-markdown file.
+ */
+const INSTRUCTION_MD = /(?:^|\/)(?:skill|claude|agents|gemini)\.mdx?$|(?:^|\/)(?:commands|agents)\//i;
+const isDocumentation = (path: string, kind: string): boolean => kind === 'markdown' && !INSTRUCTION_MD.test(path);
+
+function addEvidence(ctx: Context, path: string, caps: readonly CapEvidence[], lines: boolean, docs = false): void {
   for (const c of caps) {
     const e: { -readonly [K in keyof PathEvidence]: PathEvidence[K] } = { ...c, path };
+    if (docs) e.docs = true;
     if (!lines) delete e.line; // notebook cells: see withoutLines
     ctx.evidence.push(e);
   }
@@ -84,8 +92,10 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   const isCode = kind !== 'markdown' && kind !== 'text';
   sink.addHits(scanUnicode(text, isCode), path);
   sink.addHits(scanInstructions(text), path);
-  // T-E4: commands in any text file, not only scripts: agents run what they read in docs too.
-  sink.addHits(scanShell(text), path);
+  // T-E4: commands in any text file, not only scripts: agents run what they read in docs too. In
+  // documentation they are a review: install guides show such commands to people.
+  const docs = isDocumentation(path, kind);
+  sink.addHits(scanShell(text), path, 0, docs);
 
   const parsed = async (outcome: Promise<ParseOutcome>): Promise<SafeData | undefined> => {
     const result = await outcome;
@@ -104,8 +114,8 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       sink.addHits(md.hits, path);
       const front = md.frontmatter === undefined ? undefined : await parsed(parser.parseYaml(md.frontmatter.text));
       manifest(front);
-      addEvidence(ctx, path, shellCapabilities(md.code), true);
-      addEvidence(ctx, path, shellCapabilities(md.otherCode, true), true);
+      addEvidence(ctx, path, shellCapabilities(md.code), true, docs);
+      addEvidence(ctx, path, shellCapabilities(md.otherCode, true), true, docs);
       break;
     }
     case 'json': {
@@ -155,7 +165,7 @@ export async function analyzeFiles(files: readonly ExtractedFile[], parser: Pars
       }
     }
     try {
-      for (const h of compareClaims(ctx.manifests, ctx.evidence)) sink.add(h.issue, h.path, h.line, h.excerpt);
+      for (const h of compareClaims(ctx.manifests, ctx.evidence)) sink.add(h.issue, h.path, h.line, h.excerpt, h.docs === true);
     } catch {
       sink.add('rules.internal-error', ctx.manifests[0]?.path ?? '');
       complete = false;
