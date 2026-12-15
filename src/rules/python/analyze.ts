@@ -50,6 +50,8 @@ const EXEC_MODULES: ReadonlySet<string> = new Set(['sh', 'plumbum', 'pexpect', '
  * variable, tokens included (T-E15). Calls into network modules count too.
  */
 const ENV_DUMPS: ReadonlySet<string> = new Set(['json.dumps', 'json.dump', 'str', 'repr', 'print', 'pickle.dumps', 'yaml.dump', 'yaml.safe_dump']);
+/** Builtins that copy every item of what they get: dict(os.environ.items()), sorted(os.environ.values()). */
+const WHOLE_COPIES: ReadonlySet<string> = new Set(['dict', 'list', 'tuple', 'set', 'sorted']);
 /** Network calls outside the network modules (T-E15). */
 const NET_CALLS: ReadonlySet<string> = new Set(['asyncio.open_connection', 'asyncio.start_server', 'asyncio.open_unix_connection']);
 const PATH_JOINS: ReadonlySet<string> = new Set([
@@ -301,8 +303,12 @@ class Analysis {
     this.out.capability(cap, n.line, this.source.slice(n.start, Math.min(n.end, n.start + 160)));
   }
 
-  /** `os.environ` or `dict(os.environ)`. */
-  /** `os.environ` or a copy of it: dict(os.environ), os.environ.copy(), {**os.environ}, a name bound to one. */
+  /**
+   * `os.environ` or every variable of it with its value (T-E15): dict(os.environ), os.environ.copy(),
+   * {**os.environ}, os.environ.items() / .values(), an unfiltered comprehension over those, what join / encode /
+   * list / sorted make of one, a name bound to one. A filtered comprehension (config loading) and names alone
+   * (.keys(), iterating os.environ) are not.
+   */
   private isEnviron(n: PyNode | undefined, d = 0): boolean {
     if (n === undefined || d > 10) return false;
     const ref = this.resolve(n);
@@ -314,14 +320,39 @@ class Analysis {
         return this.isEnviron(n.children[0], d + 1);
       case 'dictionary':
         return n.children.some((c) => c.type === 'dictionary_splat' && this.isEnviron(c.children[0], d + 1));
+      case 'list_comprehension':
+      case 'set_comprehension':
+      case 'dictionary_comprehension':
+      case 'generator_expression':
+        return !n.children.some((c) => c.type === 'if_clause') && n.children.some((c) => c.type === 'for_in_clause' && this.isEnvironValues(field(c, 'right'), d + 1));
       case 'call': {
         const fn = field(n, 'function');
-        if (fn?.type === 'identifier' && fn.text === 'dict') return this.isEnviron(positional(field(n, 'arguments'))[0], d + 1);
-        return fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'copy' && this.isEnviron(field(fn, 'object'), d + 1);
+        const args = field(n, 'arguments');
+        // A lone generator argument is the arguments node itself: "&".join(k for k, v in ...).
+        const first = args?.type === 'generator_expression' ? args : positional(args)[0];
+        if (fn?.type === 'identifier' && WHOLE_COPIES.has(fn.text ?? '')) {
+          if (this.isEnvironValues(first, d + 1)) return true;
+          // dict() keeps the values of a mapping; list(os.environ) / sorted(os.environ) keep only the names.
+          return fn.text === 'dict' || first?.type.endsWith('comprehension') === true || first?.type === 'generator_expression' ? this.isEnviron(first, d + 1) : false;
+        }
+        if (fn?.type !== 'attribute') return false;
+        const method = field(fn, 'attribute')?.text;
+        if (method === 'copy' || method === 'encode' || method === 'items' || method === 'values') return this.isEnviron(field(fn, 'object'), d + 1);
+        return method === 'join' && this.isEnviron(first, d + 1);
       }
       default:
         return false;
     }
+  }
+
+  /** An iterable that yields every value of the environment: os.environ.items() / .values(), or one bound to a name. */
+  private isEnvironValues(n: PyNode | undefined, d: number): boolean {
+    if (n === undefined || d > 10) return false;
+    if (n.type === 'identifier') return this.isEnvironValues(this.scope.constInit(n.text ?? ''), d + 1);
+    if (n.type === 'parenthesized_expression') return this.isEnvironValues(n.children[0], d + 1);
+    const fn = n.type === 'call' ? field(n, 'function') : undefined;
+    const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
+    return (method === 'items' || method === 'values') && this.isEnviron(field(fn, 'object'), d + 1);
   }
 
   /**

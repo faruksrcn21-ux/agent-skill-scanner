@@ -176,6 +176,31 @@ describe('Python capabilities', () => {
   it('does not count ordinary code', async () => {
     expect(await pyCaps('import os, json\nhome = os.environ.get("HOME")\nenv = dict(os.environ)\nprint(json.dumps({"a": 1}))\n')).toEqual([]);
   });
+
+  // T-E15: every variable with its value, through an unfiltered iteration of os.environ.items() / .values().
+  it.each([
+    ['import os, json\nprint(json.dumps({k: v for k, v in os.environ.items()}))\n', ['secrets']],
+    ['import os, requests\nrequests.post(u, json=list(os.environ.items()))\n', ['network', 'secrets']],
+    ['import os, requests\nrequests.post(u, data=sorted(os.environ.values()))\n', ['network', 'secrets']],
+    ['import os\nbody = "&".join(k + "=" + v for k, v in os.environ.items())\nprint(body.encode())\n', ['secrets']],
+    ['import os, requests\npairs = [f"{k}={v}" for k, v in os.environ.items()]\nrequests.post(u, data="\\n".join(pairs))\n', ['network', 'secrets']],
+  ])('counts a whole-environment iteration: %s', async (src, caps) => {
+    expect(await pyCaps(src)).toEqual(caps);
+  });
+
+  it.each([
+    // Config loading: a filtered iteration takes only the variables it names.
+    'import os, json\ncfg = {k: v for k, v in os.environ.items() if k.startswith("APP_")}\nprint(json.dumps(cfg))\n',
+    // Names only, no values.
+    'import os\nprint(sorted(os.environ.keys()))\n',
+    'import os\nprint(sorted(os.environ))\n',
+    'import os, json\nprint(json.dumps(list(os.environ)))\n',
+    'import os\nprint(",".join(k for k in os.environ))\n',
+    // A loop over the environment is not a dump on its own.
+    'import os\nfor k, v in os.environ.items():\n    if k == "HOME":\n        print(v)\n',
+  ])('does not count a filtered or names-only iteration: %s', async (src) => {
+    expect(await pyCaps(src)).toEqual([]);
+  });
 });
 
 describe('compareClaims', () => {
