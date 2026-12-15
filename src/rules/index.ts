@@ -5,7 +5,8 @@ import { type Deadline, DEFAULT_LIMITS, type Limits } from '../core/limits/index
 import { type ParseOutcome, type Parser, parseFailureFinding, type SafeData } from '../core/parse/index.ts';
 import type { LayerOutput } from '../core/verdict/index.ts';
 import { type CapEvidence, shellCapabilities } from './claims/capability.ts';
-import { type ManifestClaim, manifestClaim } from './claims/claims.ts';
+import { type ManifestClaim, manifestClaim, manifestKind } from './claims/claims.ts';
+import { pyprojectManifest } from './claims/pyproject.ts';
 import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
 import { CodeAnalyzer, type CodeLanguage } from './code/index.ts';
@@ -121,6 +122,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       addEvidence(ctx, path, shellCapabilities(text), true);
       break;
     case 'text':
+      if (manifestKind(path) === 'pyproject') manifest(pyprojectManifest(text));
       break;
   }
 }

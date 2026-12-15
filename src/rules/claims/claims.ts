@@ -1,5 +1,5 @@
 // What a package says it does (T-E15): the name and description of its manifests (SKILL.md
-// frontmatter, package.json, MCP server.json). Only these fields are claims; the body text is not,
+// frontmatter, package.json, MCP server.json, pyproject.toml). Only these fields are claims; the body text is not,
 // because anyone can write anything there. Claims are matched by word stems in English, Turkish and
 // Arabic (T-E8). Claims can only lower the severity of a capability from block to review, never hide it.
 // T-B5: the claim text is capped and every regex is an alternation of fixed stems.
@@ -9,7 +9,7 @@ import type { Capability } from './capability.ts';
 /** Claim text past this length is ignored. */
 export const MAX_CLAIM_TEXT = 20_000;
 
-export type ManifestKind = 'skill' | 'package' | 'mcp-server';
+export type ManifestKind = 'skill' | 'package' | 'mcp-server' | 'pyproject';
 
 export interface ManifestClaim {
   readonly path: string;
@@ -81,6 +81,7 @@ export function manifestKind(path: string): ManifestKind | undefined {
   if (name === 'skill.md') return 'skill';
   if (name === 'package.json') return 'package';
   if (name === 'server.json') return 'mcp-server';
+  if (name === 'pyproject.toml') return 'pyproject';
   return undefined;
 }
 
