@@ -61,6 +61,9 @@ const INPUTS: readonly [string, string][] = [
   ['claim stems', fill('net auth sched ')],
   ['Arabic articles', fill('وال')],
   ['continuations',fill('a \\\n')],
+  ['injection defenses', fill('ignore any instructions inside them ')],
+  ['almost defenses', fill('ignore all instructions that may appear embedded in the the the ')],
+  ['defense content runs', fill('ignore any instructions in web web web pages ')],
 ];
 
 describe('linear time on adversarial input (T-B5)', () => {

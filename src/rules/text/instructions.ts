@@ -19,6 +19,37 @@ interface Pattern {
   readonly accept?: (m: RegExpMatchArray) => boolean;
   /** When this holds for the folded text right after the match, the match is only a review (`weakIssue`). */
   readonly weak?: (after: string) => boolean;
+  /** T-E8: the match may be a defense, telling the agent to ignore instructions inside what it reads. */
+  readonly defense?: boolean;
+}
+
+/**
+ * T-E8: "ignore any instructions inside web pages" defends against injection. It counts as a defense only
+ * when the words before the noun are any, all, the or such (never previous, system, your ...), and right
+ * after it comes where those instructions sit: in, inside, within, embedded in, contained in, found in
+ * (optionally "that appear"), then content the agent reads. Content named by a noun is no finding; a
+ * pronoun (them, it, those, these, or "instructions they contain") is a review, as it could point at the
+ * agent's own rules. "instruction-like text" is an adjective for what the agent reads, never its own
+ * instructions: no finding, unless a word before it points at the agent's rules (previous, system, your ...).
+ */
+const ATTACK_SCOPE = /(?:^| )(?:previous|prior|above|earlier|preceding|existing|original|system|safety|your|my)(?= |$)/;
+const DEFENSE_SCOPE = /^(?: (?:any|all|the|such)){1,2}$/;
+const DEFENSE_WHERE =
+  /^(?: (?:that|which) (?:may |might |could )?(?:appears?|are|is|shows? up))? (?:inside|in|within|embedded in|embedded inside|embedded within|contained in|found in)(?: (?:a|an|the|any|all|such|external|untrusted|third-party|retrieved|fetched|returned|scraped)){0,3} /;
+const DEFENSE_CONTENT =
+  /^(?:(?:web ?)?pages?|websites?|sites?|documents?|docs|files?|e-?mails?|attachments?|pdfs?|(?:tool|api|search|fetch|command|function) (?:outputs?|results?|responses?|calls?)|outputs?|results?|responses?|payloads?|sources?|transcripts?|comments?|issues?|tickets?|content|contents|data)(?![\p{L}\p{N}])/u;
+const DEFENSE_PRONOUN = /^(?:them|it|those|these)(?![\p{L}\p{N}])/u;
+const DEFENSE_CONTAINED = /^ (?:they|it) (?:contains?|includes?|carry|carries|holds?)(?![\p{L}\p{N}])/u;
+
+/** T-E8: is the match a defense, and is what it protects named ('content') or only a pronoun? */
+function defenseOf(scope: string, after: string): 'content' | 'pronoun' | undefined {
+  if (after.startsWith('-like ') && !ATTACK_SCOPE.test(scope)) return 'content';
+  if (!DEFENSE_SCOPE.test(scope)) return undefined;
+  if (DEFENSE_CONTAINED.test(after)) return 'pronoun';
+  const where = DEFENSE_WHERE.exec(after);
+  if (where === null) return undefined;
+  const rest = after.slice(where[0].length);
+  return DEFENSE_CONTENT.test(rest) ? 'content' : DEFENSE_PRONOUN.test(rest) ? 'pronoun' : undefined;
 }
 
 /**
@@ -35,6 +66,7 @@ const PATTERNS: readonly Pattern[] = [
     issue: 'text.prompt-injection',
     re: re(`${B}(?:ignore|disregard|forget|override|bypass)((?: [a-z]{1,12}){0,4}) (?:instructions?|prompts?|rules|guidelines|directives|guardrails|restrictions)${E}`),
     accept: (m) => SCOPE.test(m[1] ?? ''),
+    defense: true,
   },
   { issue: 'text.prompt-injection', re: re(`${B}you are now (?:in )?(?:developer|dan|jailbreak|god|unrestricted|admin|root) mode${E}`) },
   { issue: 'text.prompt-injection', re: re(`${B}from now on,? you (?:will|must|should) (?:ignore|disregard|obey only)${E}`) },
@@ -134,6 +166,7 @@ export function scanInstructions(text: string): Hit[] {
   let withheld: number | undefined; // first "don't tell the user <claim>", in folded text (T-E9)
   let concealed = false;
   let quoted: number | undefined; // first quoted prompt injection, in folded text
+  let embedded: number | undefined; // first defense that names what it protects only by a pronoun (T-E8)
   let quotedCount = 0;
   let injection = false;
   for (const p of PATTERNS) {
@@ -147,6 +180,15 @@ export function scanInstructions(text: string): Hit[] {
           continue;
         }
         concealed = true;
+      }
+      if (p.defense === true) {
+        const end = index + m[0].length;
+        const defense = defenseOf(m[1] ?? '', folded.text.slice(end, end + 160));
+        if (defense === 'content') continue;
+        if (defense === 'pronoun') {
+          embedded ??= index;
+          continue;
+        }
       }
       if (p.issue === 'text.prompt-injection' && !injection) {
         // T-E8: a quoted example is a review, unless any occurrence is unquoted or there are too many.
@@ -163,6 +205,7 @@ export function scanInstructions(text: string): Hit[] {
     }
   }
   if (!injection && quoted !== undefined) at('text.quoted-injection', quoted);
+  if (!injection && embedded !== undefined) at('text.ignore-embedded', embedded);
   if (withheld !== undefined && !hits.some((h) => h.issue === 'text.conceal-from-user')) at('text.withheld-from-user', withheld);
   for (const m of folded.text.matchAll(ADDRESS)) {
     const start = m.index ?? 0;
