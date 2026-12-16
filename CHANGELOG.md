@@ -2,7 +2,9 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
-## Unreleased
+## 0.2.2 — 2026-12-17
+
+Fewer false alarms, found by scanning about 600 new and popular MCP servers and skill repositories.
 
 ### Changed
 
