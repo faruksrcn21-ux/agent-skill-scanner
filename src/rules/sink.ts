@@ -101,28 +101,35 @@ export interface Hit {
   readonly excerpt?: string;
 }
 
-/** Appended to a block found only in documentation. */
-const DOCS_NOTE = 'Found in documentation, not in code or an instruction file an agent follows, so it is a review: check what it tells the reader to run.';
+/** Why evidence is too weak to block: found only in documentation, or a persistence path code only names. */
+export type Weak = 'docs' | 'mention';
+
+/** Appended to a block that `Weak` evidence turned into a review. */
+const WEAK_NOTE: Readonly<Record<Weak, string>> = {
+  docs: 'Found in documentation, not in code or an instruction file an agent follows, so it is a review: check what it tells the reader to run.',
+  mention: 'The code only names this path: the file neither changes files nor runs commands, so it is a review; check where the path is used.',
+};
 
 export class RuleSink {
   readonly findings: Finding[] = [];
   private readonly seen = new Set<string>();
 
   /**
-   * Records an issue once per file (the first occurrence), to keep reports bounded. With `docs`, the
-   * evidence is documentation (T-E4, T-E15): a block is reported as a review, and the message says why.
+   * Records an issue once per file (the first occurrence), to keep reports bounded. With `weak`, the
+   * evidence is documentation (T-E4, T-E15) or a path code only names (T-E15): a block is reported as a
+   * review, and the message says why.
    */
-  add(issue: RuleIssue, path: string, line?: number, excerpt?: string, docs = false): void {
+  add(issue: RuleIssue, path: string, line?: number, excerpt?: string, weak?: Weak): void {
     const key = `${issue}\u0000${path}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
     const [threatId, ruleSeverity, ruleMessage] = RULE_ISSUES[issue];
-    const lowered = docs && ruleSeverity === 'block';
+    const lowered = weak !== undefined && ruleSeverity === 'block';
     const f: { -readonly [K in keyof Finding]: Finding[K] } = {
       code: issue,
       threatId,
       severity: lowered ? 'review' : ruleSeverity,
-      message: lowered ? `${ruleMessage} ${DOCS_NOTE}` : ruleMessage,
+      message: lowered ? `${ruleMessage} ${WEAK_NOTE[weak]}` : ruleMessage,
       untrustedLocation: path,
     };
     if (line !== undefined) f.line = line;
@@ -130,8 +137,8 @@ export class RuleSink {
     this.findings.push(Object.freeze(f));
   }
 
-  addHits(hits: readonly Hit[], path: string, lineOffset = 0, docs = false): void {
-    for (const h of hits) this.add(h.issue, path, h.line === undefined ? undefined : h.line + lineOffset, h.excerpt, docs);
+  addHits(hits: readonly Hit[], path: string, lineOffset = 0, weak?: Weak): void {
+    for (const h of hits) this.add(h.issue, path, h.line === undefined ? undefined : h.line + lineOffset, h.excerpt, weak);
   }
 
   /** Findings produced elsewhere (parse failures). */

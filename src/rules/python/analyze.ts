@@ -5,9 +5,9 @@
 // bomb or an environment check (T-E10, T-E11). Nothing is ever executed.
 import { gunzipSync, inflateSync } from 'node:zlib';
 import type { Parser } from 'web-tree-sitter';
-import { type CapEvidence, type Capability, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
+import { type CapEvidence, type Capability, MODIFY_CALL, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
 import { CI_ENV_VARS, type GateKind, Gates, isAbsoluteTime, isSandboxArtifact, isYear } from '../code/gates.ts';
-import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
+import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING, markMention } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 import { pythonParser } from './grammar.ts';
@@ -51,6 +51,8 @@ const ENV_GETTERS: ReadonlySet<string> = new Set(['os.environ.get', 'os.getenv']
 const EXIT_CALLS: ReadonlySet<string> = new Set(['sys.exit', 'exit', 'quit', 'os._exit', 'os.abort']);
 /** Nodes looked at in one branch test; a longer test is cut there. */
 const MAX_TEST_NODES = 500;
+/** T-E15: calls that change files whose short names are too common to match by name (dict.copy, str.replace). */
+const PY_MODIFY: ReadonlySet<string> = new Set(['shutil.copy', 'os.replace']);
 const COMMAND_SINKS: ReadonlySet<string> = new Set([
   'os.system', 'os.popen', 'os.execl', 'os.execle', 'os.execlp', 'os.execlpe', 'os.execv', 'os.execve', 'os.execvp', 'os.execvpe',
   'os.spawnl', 'os.spawnle', 'os.spawnlp', 'os.spawnlpe', 'os.spawnv', 'os.spawnve', 'os.spawnvp', 'os.spawnvpe',
@@ -296,6 +298,8 @@ class Analysis {
   private readonly source: string;
   private network = false;
   private write = false;
+  /** T-E15: a call that changes files, by name (MODIFY_CALL), or a file opened in a mode not known to be read-only. */
+  private modifies = false;
   /** Operands of a '+' or '/': only the whole expression is checked as a path. */
   private readonly pathOperands = new Set<PyNode>();
   private readonly partials = new Map<PyNode, string>();
@@ -323,7 +327,7 @@ class Analysis {
   }
 
   capabilities(): CapEvidence[] {
-    return this.out.capabilities();
+    return markMention(this.out.capabilities(), this.write || this.modifies);
   }
 
   /** Evidence of a capability at a node (T-E15). */
@@ -693,6 +697,16 @@ class Analysis {
     if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.strings(this.partial(n), n);
     const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
     if (method === 'write_bytes' || method === 'write_text') this.write = true;
+    // T-E15: what may change files, for a named persistence path. open() and Path.open() count unless their
+    // mode is a fixed string without w, a, x or +; shutil.copy and os.replace by name, as their short names
+    // are too common (dict.copy, str.replace).
+    const last = (ref === undefined ? method : qualified(ref).split('.').pop()) ?? '';
+    if (MODIFY_CALL.test(last) || (ref !== undefined && PY_MODIFY.has(qualified(ref)))) this.modifies = true;
+    if ((ref?.kind === 'global' && qualified(ref) === 'open') || method === 'open') {
+      const modeArg = (ref?.kind === 'global' && qualified(ref) === 'open' ? pos[1] : pos[0]) ?? keyword(args, 'mode');
+      const mode = modeArg === undefined ? 'r' : asString(this.value(modeArg));
+      if (mode === undefined || /[wax+]/.test(mode)) this.modifies = true;
+    }
     if (method === 'chmod' || method === 'fchmod' || method === 'lchmod') this.chmodSink(n, pos.at(-1) ?? keyword(args, 'mode'), this.pathTarget(fn, pos));
     if (method === 'mkdir' || method === 'makedirs') this.madeDirs.add(this.pathTarget(fn, pos));
 

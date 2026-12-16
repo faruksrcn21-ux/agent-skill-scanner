@@ -103,6 +103,10 @@ describe('toCaps: capability evidence in replies is checked (T-E15)', () => {
     expect(toCaps({ hits: [], caps: [] })).toEqual([]);
   });
 
+  it('keeps a persistence path marked as only named', () => {
+    expect(toCaps({ caps: [['persistence', 3, '~/.bashrc', true]] })).toEqual([{ cap: 'persistence', line: 3, excerpt: '~/.bashrc', mention: true }]);
+  });
+
   it.each([
     ['unknown capability', { caps: [['telepathy', 1, '']] }],
     ['inherited key', { caps: [['toString', 1, '']] }],
@@ -111,6 +115,9 @@ describe('toCaps: capability evidence in replies is checked (T-E15)', () => {
     ['fractional line', { caps: [['exec', 1.5, '']] }],
     ['long excerpt', { caps: [['exec', 1, 'x'.repeat(161)]] }],
     ['wrong arity', { caps: [['exec', 1]] }],
+    ['a mention flag that is not true', { caps: [['persistence', 1, '', false]] }],
+    ['a mention flag that is a string', { caps: [['persistence', 1, '', 'true']] }],
+    ['five elements', { caps: [['persistence', 1, '', true, true]] }],
     ['too many', { caps: Array.from({ length: 5 }, () => ['exec', 1, '']) }],
     ['no caps key', { hits: [] }],
     ['null', null],
@@ -121,5 +128,12 @@ describe('toCaps: capability evidence in replies is checked (T-E15)', () => {
   it('returns capabilities from the worker', async () => {
     const out = await analyzer().analyze("const r = await fetch('https://example.invalid/x');\n", 'a.mjs', 'js');
     expect(out).toMatchObject({ ok: true, caps: [{ cap: 'network', line: 1 }] });
+  }, 30_000);
+
+  it('carries a named-only persistence path through the worker (T-E15)', async () => {
+    const named = await analyzer().analyze("const p = '~/.bashrc';\n", 'a.js', 'js');
+    expect(named).toMatchObject({ ok: true, caps: [{ cap: 'persistence', mention: true }] });
+    const written = await analyzer().analyze("require('fs').writeFileSync('/home/u/.bashrc', 'x');\n", 'a.js', 'js');
+    expect(written.ok && written.caps.find((c) => c.cap === 'persistence')?.mention).toBeUndefined();
   }, 30_000);
 });

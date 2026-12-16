@@ -95,7 +95,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // T-E4: commands in any text file, not only scripts: agents run what they read in docs too. In
   // documentation they are a review: install guides show such commands to people.
   const docs = isDocumentation(path, kind);
-  sink.addHits(scanShell(text), path, 0, docs);
+  sink.addHits(scanShell(text), path, 0, docs ? 'docs' : undefined);
 
   const parsed = async (outcome: Promise<ParseOutcome>): Promise<SafeData | undefined> => {
     const result = await outcome;
@@ -165,7 +165,7 @@ export async function analyzeFiles(files: readonly ExtractedFile[], parser: Pars
       }
     }
     try {
-      for (const h of compareClaims(ctx.manifests, ctx.evidence)) sink.add(h.issue, h.path, h.line, h.excerpt, h.docs === true);
+      for (const h of compareClaims(ctx.manifests, ctx.evidence)) sink.add(h.issue, h.path, h.line, h.excerpt, h.docs === true ? 'docs' : h.mention === true ? 'mention' : undefined);
     } catch {
       sink.add('rules.internal-error', ctx.manifests[0]?.path ?? '');
       complete = false;

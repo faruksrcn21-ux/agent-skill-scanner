@@ -11,7 +11,18 @@ export interface CapEvidence {
   readonly cap: Capability;
   readonly line?: number;
   readonly excerpt?: string;
+  /** Persistence only: the file names the path but neither changes files nor runs commands (T-E15). */
+  readonly mention?: boolean;
 }
+
+/**
+ * T-E15: calls that change files, by the name of the function or method on any object: write*, output*,
+ * copy* (not a bare copy(), which copies dicts), rename*, move*, symlink*, truncate*, dump*, save*, folder
+ * creation, fs-extra's ensure*, and the Windows registry. Broad on purpose: a match keeps a named
+ * persistence path a block. A bare append or replace is left out (lists and strings).
+ */
+export const MODIFY_CALL =
+  /^(?:write|appendFile|output|copy(?=\w)|rename|move|symlink|hardlink|truncate|dump|save|mkdir|makedirs|createWriteStream|ensure(?:File|Link|Symlink|Dir)|SetValue|CreateKey|(?:cp|cpSync|mv|touch|link|linkSync|link_to|symlink_to)$)/;
 
 /** Evidence excerpts are cut here; output sanitization cuts them further (T-G1). */
 export const CAP_EXCERPT = 160;

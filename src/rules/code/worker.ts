@@ -11,7 +11,7 @@ const reply = ({ hits, caps }: CodeFacts): WorkerReply => ({
   ok: true,
   value: {
     hits: hits.map((h) => [h.issue, h.line ?? 0, h.excerpt ?? '']),
-    caps: caps.map((c) => [c.cap, c.line ?? 0, c.excerpt ?? '']),
+    caps: caps.map((c) => (c.mention === true ? [c.cap, c.line ?? 0, c.excerpt ?? '', true] : [c.cap, c.line ?? 0, c.excerpt ?? ''])),
   },
 });
 

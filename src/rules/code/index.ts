@@ -50,7 +50,8 @@ export function toCaps(value: SafeData): CapEvidence[] | undefined {
   if (!Array.isArray(raw) || raw.length > CAPABILITIES.length) return undefined;
   const caps: CapEvidence[] = [];
   for (const item of raw as unknown[]) {
-    if (!Array.isArray(item) || item.length !== 3) return undefined;
+    // A fourth element, when present, must be true: the persistence path is only named (T-E15).
+    if (!Array.isArray(item) || (item.length !== 3 && !(item.length === 4 && item[3] === true))) return undefined;
     const [cap, line, excerpt] = item as unknown[];
     if (!isCapability(cap) || caps.some((c) => c.cap === cap)) return undefined;
     if (typeof line !== 'number' || !Number.isSafeInteger(line) || line < 0) return undefined;
@@ -58,6 +59,7 @@ export function toCaps(value: SafeData): CapEvidence[] | undefined {
     const e: { -readonly [K in keyof CapEvidence]: CapEvidence[K] } = { cap };
     if (line > 0) e.line = line;
     if (excerpt !== '') e.excerpt = excerpt;
+    if (item.length === 4) e.mention = true;
     caps.push(e);
   }
   return caps;

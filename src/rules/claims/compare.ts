@@ -20,6 +20,8 @@ export interface ClaimHit {
   readonly excerpt?: string;
   /** Every piece of evidence behind it is documentation: reported as a review. */
   readonly docs?: boolean;
+  /** The persistence path is only named in code that changes no files and runs no commands: a review. */
+  readonly mention?: boolean;
 }
 
 /** The manifests of one folder: a SKILL.md and a package.json side by side describe one thing. */
@@ -48,9 +50,12 @@ function claimsOf(folder: Folder): Set<Capability> {
   return folder.claims;
 }
 
+const strength = (e: PathEvidence): number => (e.docs === true ? 0 : e.mention === true ? 1 : 2);
+
 function hitAt(issue: RuleIssue, e: PathEvidence, docs = e.docs === true): ClaimHit {
   const h: { -readonly [K in keyof ClaimHit]: ClaimHit[K] } = { issue, path: e.path };
   if (docs) h.docs = true;
+  else if (e.mention === true) h.mention = true;
   if (e.line !== undefined) h.line = e.line;
   if (e.excerpt !== undefined) h.excerpt = e.excerpt;
   return h;
@@ -108,9 +113,10 @@ export function compareClaims(manifests: readonly ManifestClaim[], evidence: rea
       scope = { folders: key.split(SEP).flatMap((d) => folders.get(d) ?? []), evidence: new Map() };
       scopes.set(key, scope);
     }
-    // The first evidence of each capability, but evidence from code or instructions wins over documentation.
+    // The first evidence of each capability, but stronger evidence wins: code or instructions that act over
+    // a path code only names, and both over documentation.
     const known = scope.evidence.get(e.cap);
-    if (known === undefined || (known.docs === true && e.docs !== true)) scope.evidence.set(e.cap, e);
+    if (known === undefined || strength(e) > strength(known)) scope.evidence.set(e.cap, e);
   }
   return [...scopes.values()].flatMap(judge);
 }

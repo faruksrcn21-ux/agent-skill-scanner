@@ -10,6 +10,15 @@ export const MAX_STRING = 100_000;
 export const MAX_FOLD_DEPTH = 100;
 /** Total characters of decoded text checked per file; past it, decoding is reported as undecodable. */
 export const PAYLOAD_BUDGET = 5_000_000;
+/**
+ * T-E15: a persistence path in a file that neither changes files nor runs commands is only named there
+ * (a constant, a printed or read path): its evidence is marked, and the claim finding is a review.
+ */
+export function markMention(caps: CapEvidence[], changesFiles: boolean): CapEvidence[] {
+  if (changesFiles || caps.some((c) => c.cap === 'exec')) return caps;
+  return caps.map((c) => (c.cap === 'persistence' ? { ...c, mention: true } : c));
+}
+
 /** Total characters of strings checked for credential and persistence paths per file (T-B5). */
 export const STRING_BUDGET = 20_000_000;
 /** String literals at least this long are tried as base64 / hex. */

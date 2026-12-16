@@ -10,6 +10,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   generates with `` new Function(`${names.self}`, `${names.scope}`, sourceCode) ``. That exact shape, with the file
   defining both names with a `Name` class, is a review instead of a block, and it no longer counts as running
   downloaded code together with network access. Any other `Function` call with code built at run time still blocks.
+- Persistence paths only named (T-E15): a JavaScript or Python file that names an agent settings file, an MCP
+  config, a shell profile or another persistence point, but changes no files and runs no commands (a constant,
+  a printed, checked or read path), gives `claims.undeclared-persistence` as a review, with a note saying why.
+  Any call that may change files (write, copy, rename, move, links, folder creation, `open` in a mode not known
+  to be read-only, the Windows registry) or runs a command keeps it a block, as does such a file anywhere in
+  the package. Shell scripts are unchanged.
 
 ## 0.2.1 — 2026-12-16
 

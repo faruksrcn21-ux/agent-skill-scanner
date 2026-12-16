@@ -7,9 +7,9 @@
 // number operations on literal data.
 import { parse } from '@babel/parser';
 import type { JsFlavor } from '../../core/parse/index.ts';
-import { type CapEvidence, type Capability, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
+import { type CapEvidence, type Capability, MODIFY_CALL, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
 import { CI_ENV_VARS, type GateKind, Gates, isAbsoluteTime, isSandboxArtifact, isYear } from '../code/gates.ts';
-import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING } from '../code/payload.ts';
+import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING, markMention } from '../code/payload.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 
@@ -512,6 +512,8 @@ class Analysis {
   private readonly plusOperands = new Set<AstNode>();
   private readonly partials = new Map<AstNode, string>();
   private write = false;
+  /** T-E15: a call that changes files, by name, on any object (MODIFY_CALL). */
+  private modifies = false;
   private dynamicExec: AstNode | undefined;
   private chmodExec: AstNode | undefined;
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
@@ -540,7 +542,7 @@ class Analysis {
   }
 
   capabilities(): CapEvidence[] {
-    return this.out.capabilities();
+    return markMention(this.out.capabilities(), this.modifies);
   }
 
   /** Evidence of a capability at a node (T-E15). */
@@ -761,6 +763,12 @@ class Analysis {
     const isNew = n.type === 'NewExpression';
     if (callee?.type === 'Import') this.onModuleLoad(n, args[0]);
     if (isFunctionConstructor(callee)) this.evalSink(n, args);
+    // T-E15: a call that changes files, by name; a computed name counts when it folds to a fixed string.
+    const called =
+      callee?.type === 'Identifier' ? text(callee, 'name')
+      : callee?.type === 'MemberExpression' || callee?.type === 'OptionalMemberExpression' ? propertyName(callee, (p) => this.folder.value(p))?.name
+      : undefined;
+    if (called !== undefined && MODIFY_CALL.test(called)) this.modifies = true;
 
     const ref = this.resolve(callee);
     if (ref !== undefined) {
