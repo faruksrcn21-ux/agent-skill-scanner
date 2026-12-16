@@ -2,6 +2,41 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## 0.2.1 — 2026-12-16
+
+Fewer false alarms, found by scanning a real skills folder and 44 popular MCP servers and skill repositories.
+
+### Added
+
+- **Archives inside a package** (T-E3, T-B3): nested zip, tar and tar.gz files are opened in memory, up to
+  `maxArchiveDepth` levels (default 3, the outer archive included; 1 turns it off), and their files are
+  scanned as `<archive>!/<entry>`. Every level shares the outer limits (entry count, total size, compression
+  ratio), so a recursive zip bomb hits the same limits as a flat one. Formats that cannot be read (7z, rar,
+  xz, zstd, bzip2), archives beyond the depth limit and errors inside a nested archive stay `INCOMPLETE`.
+
+### Changed
+
+- **Symlinks that stay inside the package** (T-C3) are `extract.internal-link` (review, once per package)
+  instead of a block: relative targets with plain names, never above the root, not through another link,
+  in an archive with no `..` paths, and only when extraction finished. Every other link, hardlinks and links
+  in local folders still block.
+- **Commands that only documentation shows** (T-E4, T-E15): `curl … | sh`, shell profiles or `.git/hooks` in
+  READMEs and reference docs are a review, with a note saying why. Instruction files an agent follows
+  (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `commands/`, `agents/`), all non-markdown files, and a
+  capability that code also shows still block.
+- **Quoted injection examples** (T-E8): when every occurrence of an override phrase sits in a short quotation
+  on one line, the finding is `text.quoted-injection` (review). One unquoted occurrence still blocks.
+- `text.conceal-from-user` (T-E9): "don't tell the user to …" or "… they need X" is advice, not concealment;
+  it is no finding, or `text.withheld-from-user` (review). Hiding *about* or *anything* still blocks.
+- Claims (T-E15): only shell code blocks (or blocks with no language) are read as shell; WhatsApp, Microsoft
+  Teams, Twilio and SMS declare network access.
+- `shell.download-pipe-exec` (T-E4): a download tool with nothing to download (a warning or a deny rule) and
+  data piped into a script file (`| python tool.py`) are not a match; `| python3 -` and `| sh -s` still are.
+- `md.preload-command` (T-E4): Claude Code's own rule; the `!` must start a line or follow white space, and
+  multi-line and long commands are now caught.
+- `js.eval-dynamic` (T-E2): `new vm.Script(src)` whose value is thrown away is a syntax check, not a run.
+- Download and execute (T-E5): `chmod` on a folder the code creates is not a program made executable.
+
 ## 0.2.0 — 2026-12-15
 
 ### Added
