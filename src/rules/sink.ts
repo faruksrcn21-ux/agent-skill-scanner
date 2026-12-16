@@ -42,6 +42,7 @@ export const RULE_ISSUES = {
   // JavaScript / TypeScript (T-E1, T-E2, T-E5, T-E10, T-E11).
   'js.eval-dynamic': ['T-E2', 'block', 'Evaluates code built at run time (eval, Function, string timers).'],
   'js.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
+  'js.eval-codegen': ['T-E2', 'review', 'Compiles code it generated, the way the ajv JSON schema validator does; check that it is a bundled validator.'],
   'js.dynamic-import': ['T-E2', 'review', 'Loads a module whose name is not known statically.'],
   'js.dynamic-member-call': ['T-E2', 'review', 'Calls a function whose name is computed at run time.'],
   'js.obfuscated-name': ['T-E1', 'block', 'Builds the name of a sensitive API or module from pieces to hide it.'],

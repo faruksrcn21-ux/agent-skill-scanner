@@ -2,6 +2,15 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Unreleased
+
+### Changed
+
+- `js.eval-codegen` (T-E2): the ajv JSON schema validator bundled into many MCP servers compiles the validators it
+  generates with `` new Function(`${names.self}`, `${names.scope}`, sourceCode) ``. That exact shape, with the file
+  defining both names with a `Name` class, is a review instead of a block, and it no longer counts as running
+  downloaded code together with network access. Any other `Function` call with code built at run time still blocks.
+
 ## 0.2.1 — 2026-12-16
 
 Fewer false alarms, found by scanning a real skills folder and 44 popular MCP servers and skill repositories.

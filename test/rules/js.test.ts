@@ -62,6 +62,68 @@ describe('compiling without running (T-E2)', () => {
   });
 });
 
+describe('a bundled JSON schema validator compiling its own code (T-E2)', () => {
+  // The shape ajv uses, as found in bundled MCP servers: its names object defines `self` and `scope` with its
+  // Name class, and the generated validator is compiled with those two names as parameters.
+  const NAMES = 'const names = { self: new codegen_1.Name("self"), scope: new codegen_1.Name("scope") };';
+  const AJV = `${NAMES}
+function compile(sourceCode) {
+  const makeValidate = new Function(\`\${names_1.default.self}\`, \`\${names_1.default.scope}\`, sourceCode);
+  return makeValidate(this, this.scope.get());
+}`;
+  const MINIFIED =
+    'var a={this:new t.Name("this"),self:new t.Name("self"),scope:new t.Name("scope")};' +
+    'function c(u){let h=Function(`${Dr.default.self}`,`${Dr.default.scope}`,u)(this,this.scope.get());return h}';
+  const fn = (a: string, b: string, body: string): string => `${NAMES} new Function(${a}, ${b}, ${body});`;
+
+  it.each([
+    ['ajv as compiled', AJV],
+    ['ajv minified', MINIFIED],
+    ['quoted keys and a bare Name class', 'const n = { "self": new Name("self"), "scope": new Name("scope") }; const f = new Function(`${n.self}`, `${n.scope}`, code);'],
+  ])('reviews instead of blocking: %s', (_, src) => {
+    expect(issues(src)).toEqual(['js.eval-codegen']);
+  });
+
+  it('does not count as running downloaded code when the bundle also reaches the network', () => {
+    expect(issues(`${AJV}\nconst r = await fetch("https://example.invalid/api");`)).toEqual(['js.eval-codegen']);
+  });
+
+  it.each([
+    ['without the names object', 'new Function(`${n.self}`, `${n.scope}`, sourceCode)'],
+    ['names made with another class', 'const n = { self: new X.Other("self"), scope: new X.Other("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['names made with other strings', 'const n = { self: new X.Name("x"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a computed key', 'const n = { [self]: new X.Name("self"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a computed class name', 'const n = { self: new X[Name]("self"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a name with two arguments', 'const n = { self: new X.Name("self", 1), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a name called without new', 'const n = { self: X.Name("self"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['only one name defined', 'const n = { self: new X.Name("self") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a decoded body', fn('`${n.self}`', '`${n.scope}`', 'atob(x)')],
+    ['a downloaded body', fn('`${n.self}`', '`${n.scope}`', 'await (await fetch(u)).text()')],
+    ['a body built from pieces', fn('`${n.self}`', '`${n.scope}`', '"return " + x')],
+    ['two different objects', fn('`${a.self}`', '`${b.scope}`', 'src')],
+    ['the names swapped', fn('`${n.scope}`', '`${n.self}`', 'src')],
+    ['two values in a template', fn('`${n.self}${x}`', '`${n.scope}`', 'src')],
+    ['a variable instead of a member', fn('`${self}`', '`${n.scope}`', 'src')],
+    ['text around a name', fn('`${n.self};x`', '`${n.scope}`', 'src')],
+    ['a computed name', fn('`${n["self"]}`', '`${n.scope}`', 'src')],
+    ['a computed name from a variable', fn('`${n[self]}`', '`${n.scope}`', 'src')],
+    ['plain strings', fn('"self"', '"scope"', 'src')],
+    ['a fourth argument', `${NAMES} new Function(\`\${n.self}\`, \`\${n.scope}\`, a, src);`],
+    ['two arguments', `${NAMES} new Function(\`\${n.self}\`, src);`],
+  ])('still blocks code built at run time: %s', (_, src) => {
+    expect(issues(src)).toContain('js.eval-dynamic');
+    expect(issues(src)).not.toContain('js.eval-codegen');
+  });
+
+  it('still blocks other dynamic code in the same file', () => {
+    expect(issues(`${AJV}\neval(input);`)).toEqual(['js.eval-codegen', 'js.eval-dynamic']);
+  });
+
+  it('still blocks network and other dynamic code in a bundle with the validator', () => {
+    expect(issues(`${AJV}\nconst r = await fetch(u); eval(await r.text());`)).toEqual(['js.download-and-execute', 'js.eval-codegen', 'js.eval-dynamic']);
+  });
+});
+
 describe('module loading (T-E2)', () => {
   it.each(['require(name)', 'import(`./locales/${lang}.js`)', 'module.require(name)'])('flags dynamic names: %s', (src) => {
     expect(issues(src)).toContain('js.dynamic-import');

@@ -26,6 +26,11 @@ describe('dates and artifacts', () => {
 });
 
 describe('JavaScript time bombs (T-E11)', () => {
+  it('flags a bundled validator compile behind a fixed date (T-E2)', () => {
+    const src = 'const n = { self: new X.Name("self"), scope: new X.Name("scope") };\nif (Date.now() > 1798761600000) { new Function(`${n.self}`, `${n.scope}`, code); }';
+    expect(js(src)).toContain('js.time-bomb');
+  });
+
   it.each([
     `${CP}if (Date.now() > 1798761600000) { cp.execSync('true'); }`,
     `${CP}const now = new Date();\nif (now >= new Date('2027-01-01')) { eval(payload); }`,

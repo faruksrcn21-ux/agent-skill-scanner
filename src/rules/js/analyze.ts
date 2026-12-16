@@ -87,7 +87,7 @@ const FS_MKDIR: ReadonlySet<string> = new Set(['mkdir', 'mkdirSync']);
 const FS_REMOVE: ReadonlySet<string> = new Set(['rm', 'rmSync', 'rmdir', 'rmdirSync']);
 /** Hits and capabilities that are dangerous behind a time or environment test (T-E10, T-E11). */
 const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
-  'js.eval-dynamic', 'js.eval-literal', 'js.dynamic-import', 'js.hidden-payload', 'js.download-and-execute', 'shell.download-pipe-exec',
+  'js.eval-dynamic', 'js.eval-literal', 'js.eval-codegen', 'js.dynamic-import', 'js.hidden-payload', 'js.download-and-execute', 'shell.download-pipe-exec',
   'shell.encoded-command', 'shell.reverse-shell', 'shell.secret-exfiltration', 'shell.download-and-execute',
 ]);
 const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence']);
@@ -517,6 +517,8 @@ class Analysis {
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
   private readonly chmods: { readonly node: AstNode; readonly target: string }[] = [];
   private readonly madeDirs = new Set<string>();
+  /** T-E2: the names a bundled schema validator defines for the code it compiles ("self", "scope"). */
+  private readonly codegenNames = new Set<string>();
   private readonly gates = new Gates();
   /** Expressions whose value is thrown away (expression statements). */
   private readonly discarded = new Set<AstNode>();
@@ -614,6 +616,11 @@ class Analysis {
       case 'AssignmentExpression':
         for (const name of patternNames(child(n, 'left'))) this.scope.assign(name);
         break;
+      case 'ObjectProperty': {
+        const name = codegenName(n);
+        if (name !== undefined) this.codegenNames.add(name);
+        break;
+      }
       case 'UpdateExpression':
         for (const name of patternNames(child(n, 'argument'))) this.scope.assign(name);
         break;
@@ -783,7 +790,10 @@ class Analysis {
 
   private onGlobalCall(n: AstNode, name: string, args: readonly (AstNode | undefined)[], isNew: boolean): void {
     if (name === 'eval') this.evalSink(n, args.slice(0, 1));
-    else if (name === 'Function') this.evalSink(n, args);
+    else if (name === 'Function') {
+      if (this.isValidatorCodegen(args)) this.hit('js.eval-codegen', n);
+      else this.evalSink(n, args);
+    }
     else if (TIMERS.has(name)) this.timerSink(n, args[0]);
     else if (REQUIRES.has(name) && !isNew) this.onModuleLoad(n, args[0]);
     else if (NET_GLOBALS.has(name)) {
@@ -839,6 +849,32 @@ class Analysis {
     }
     this.hit('js.dynamic-import', n);
     this.dynamicExec ??= n;
+  }
+
+  /**
+   * T-E2: new Function(`${names.self}`, `${names.scope}`, sourceCode), how the ajv JSON schema validator compiles
+   * the validators it generates. Bundled into many MCP servers, it blocked them all. Only this exact shape counts:
+   * three arguments, the first two a template holding nothing but the "self" and "scope" members of one object,
+   * the body a plain variable, and the file defining both names with a Name class (`self: new X.Name("self")`).
+   * It is still a review, never nothing, and it does not count as running downloaded code: the body is still
+   * code built at run time, and anyone can copy the shape.
+   */
+  private isValidatorCodegen(args: readonly (AstNode | undefined)[]): boolean {
+    if (args.length !== 3 || args[2]?.type !== 'Identifier' || !this.codegenNames.has('self') || !this.codegenNames.has('scope')) return false;
+    const self = this.templateMember(args[0]);
+    const scope = this.templateMember(args[1]);
+    return self?.name === 'self' && scope?.name === 'scope' && self.object === scope.object;
+  }
+
+  /** `${object.name}` alone in a template literal: the member's name and the object's source text. */
+  private templateMember(n: AstNode | undefined): { name: string; object: string } | undefined {
+    if (n?.type !== 'TemplateLiteral') return undefined;
+    const expressions = children(n, 'expressions');
+    if (expressions.length !== 1 || !children(n, 'quasis').every((q) => isEmptyQuasi(q))) return undefined;
+    const e = expressions[0];
+    if (e === undefined || e['computed'] === true) return undefined;
+    const name = text(child(e, 'property'), 'name');
+    return name === undefined ? undefined : { name, object: this.textOf(child(e, 'object')) };
   }
 
   /** eval, Function, vm.* (T-E2): fixed code is reviewed, code built at run time blocks. */
@@ -1077,6 +1113,29 @@ const isCharCodeAt = (n: AstNode | undefined): boolean =>
   n?.type === 'CallExpression' && text(child(child(n, 'callee'), 'property'), 'name') === 'charCodeAt';
 
 /** `x.constructor.constructor(...)` and `(() => {}).constructor(...)` reach the Function constructor. */
+/** T-E2: `self: new X.Name("self")` (or scope), how ajv's names object defines a compiled validator's parameters. */
+function codegenName(prop: AstNode): 'self' | 'scope' | undefined {
+  if (prop['computed'] === true) return undefined;
+  const key = child(prop, 'key');
+  const name = key?.type === 'Identifier' ? text(key, 'name') : key?.type === 'StringLiteral' ? text(key, 'value') : undefined;
+  if (name !== 'self' && name !== 'scope') return undefined;
+  const value = child(prop, 'value');
+  if (value?.type !== 'NewExpression') return undefined;
+  const callee = child(value, 'callee');
+  const cls =
+    callee?.type === 'Identifier' ? text(callee, 'name')
+    : callee?.type === 'MemberExpression' && callee['computed'] !== true ? text(child(callee, 'property'), 'name')
+    : undefined;
+  const args = children(value, 'arguments');
+  return cls === 'Name' && args.length === 1 && args[0]?.type === 'StringLiteral' && text(args[0], 'value') === name ? name : undefined;
+}
+
+/** A template literal's text piece that is empty. */
+function isEmptyQuasi(q: AstNode | undefined): boolean {
+  const value = q?.['value'];
+  return typeof value === 'object' && value !== null && (value as { raw?: unknown }).raw === '';
+}
+
 function isFunctionConstructor(callee: AstNode | undefined): boolean {
   if (callee?.type !== 'MemberExpression') return false;
   const name = (m: AstNode | undefined): string | undefined =>
