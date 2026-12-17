@@ -490,6 +490,11 @@ type Ref =
   | { readonly kind: 'global'; readonly name: string; readonly obfuscated: boolean }
   | { readonly kind: 'module'; readonly module: string; readonly member: string; readonly obfuscated: boolean };
 
+/** An array index as a property name: no API is named by one (T-E1). Linear: one bounded digit run (T-B5). */
+const INDEX = /^\d{1,16}$/;
+/** Members that hold a module's API again (`fs.promises`, an ES module's `default`): their members are API names. */
+const NAMESPACES: ReadonlySet<string> = new Set(['promises', 'default']);
+
 /** Globals whose members are worth hiding. Members of unknown globals (`obj.exec`) are not. */
 const SENSITIVE_ROOTS: ReadonlySet<string> = new Set(['process', 'require', 'module', 'Reflect', 'Function', 'Object']);
 
@@ -727,9 +732,16 @@ class Analysis {
         const prop = propertyName(node, (p) => this.folder.value(p));
         const base = prop === undefined ? undefined : this.resolve(child(node, 'object'), d + 1);
         if (prop === undefined || base === undefined) return undefined;
-        const obfuscated = base.obfuscated || prop.folded;
-        if (base.kind === 'global') return { kind: 'global', name: base.name === '' ? prop.name : `${base.name}.${prop.name}`, obfuscated };
-        return { kind: 'module', module: base.module, member: base.member === '' ? prop.name : `${base.member}.${prop.name}`, obfuscated };
+        if (base.kind === 'global') {
+          return { kind: 'global', name: base.name === '' ? prop.name : `${base.name}.${prop.name}`, obfuscated: base.obfuscated || prop.folded };
+        }
+        // T-E1: a folded member of a module hides an API when it names a sensitive API at any depth, or when it is
+        // a member of the module itself or of a namespace in it (fs.promises, default), unless it is an index.
+        // An index or a member of data (process.argv[i], env[NAME], workerData[FLAG]) is no API name.
+        const owner = base.member.slice(base.member.lastIndexOf('.') + 1);
+        const api = base.member === '' || NAMESPACES.has(owner);
+        const hides = prop.folded && (SENSITIVE_NAMES.has(prop.name) || (api && !INDEX.test(prop.name)));
+        return { kind: 'module', module: base.module, member: base.member === '' ? prop.name : `${base.member}.${prop.name}`, obfuscated: base.obfuscated || hides };
       }
       case 'CallExpression': {
         const callee = this.resolve(child(node, 'callee'), d + 1);

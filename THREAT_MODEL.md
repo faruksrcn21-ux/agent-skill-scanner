@@ -100,7 +100,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 
 | ID | Tehdit | Önlem | Sürüm |
 |---|---|---|---|
-| T-E1 | Gizleme: base64, hex, `chr()` zincirleri, string birleştirme | Kod çözme / sabit katlama denenir; çözülemeyen gizleme **başlı başına bulgudur** | v0.1 |
+| T-E1 | Gizleme: base64, hex, `chr()` zincirleri, string birleştirme | Kod çözme / sabit katlama denenir; çözülemeyen gizleme **başlı başına bulgudur**. Hassas bir modülün hesaplanan üyesi, hassas bir API adıysa (her derinlikte) ya da modülün kendisinin veya içindeki `promises`/`default`'un üyesiyse gizleme sayılır; dizin (`argv[1]`) veya veri üyesi (`env[AD]`) sayılmaz | v0.1 |
 | T-E2 | Dinamik çağrı: `getattr`, `__import__`, `importlib`, `require(degisken)`, `eval(insa_edilmis)` | Hedefi statik bilinemeyen her dinamik çağrı bulgudur. Paketlere gömülü ajv doğrulayıcısının kendi ürettiği kodu derlemesi (`` new Function(`${names.self}`, `${names.scope}`, kod) ``, aynı dosyada `self: new X.Name("self")` tanımıyla) block değil review'dur ve indir-çalıştır sayılmaz; kalıp kopyalanabildiği için hiçbir zaman bulgusuz değildir | v0.1 |
 | T-E3 | Beklenmedik yerlerde kod: binary, `.pyc`, `.wasm`, minify edilmiş paket, notebook, yanlış uzantı | Dosya türü uzantıya göre değil **sihirli baytlara** göre belirlenir; analiz edilemeyen çalıştırılabilir içerik → `REVIEW` | v0.1 |
 | T-E4 | Agent'a çalıştırılması söylenen komutlar (SKILL.md içindeki kod blokları) | Markdown içindeki shell blokları da kod gibi analiz edilir; `curl \| sh` türü kalıplar yüksek önemde. Talimat dosyalarında (SKILL.md, CLAUDE.md, AGENTS.md, komut ve ajan dosyaları) block; README ve referans dokümanlarda review. Aynı yetenek kodda da görülürse kod kanıtı öncelikli olur | v0.1 |

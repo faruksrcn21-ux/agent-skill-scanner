@@ -153,6 +153,43 @@ describe('obfuscated names (T-E1)', () => {
       expect(issues(src)).not.toContain('js.obfuscated-name');
     },
   );
+
+  // T-E1: a member of a sensitive module stays hidden when its folded name is the module's own member or a
+  // sensitive API name, at any depth; an index or a deeper data member is not an API name.
+  it.each([
+    "const fs = require('fs'); const m = 'read' + 'FileSync'; fs[m]('x')",
+    "import fs from 'node:fs'; const k = 'writeFile'; fs[k]('x', 'y')",
+    "import process from 'node:process'; process['bind' + 'ing']('fs')",
+    "import process from 'node:process'; process.mainModule['req' + 'uire']('child_process')",
+    "const p = require('process'); const n = 'dl' + 'open'; p.foo[n]('x')",
+    "const cp = require('child_process'); cp.foo['ex' + 'ec']('true')",
+    "const cp = require('child_' + 'process'); cp.spawn('true')",
+    "const os = require('os'); const k = 'home' + 'dir'; os[k]()",
+    "const fs = require('fs'); const k = 'read' + 'File'; fs.promises[k]('x')",
+    "import { promises } from 'node:fs'; const k = 'write' + 'File'; promises[k]('x', 'y')",
+    "import * as fs from 'node:fs'; fs.default['unlink' + 'Sync']('x')",
+    "import fs from 'node:fs'; const k = 'read' + 'File'; fs.default.promises[k]('x')",
+    "const fs = require('fs'); fs['pro' + 'mises'].readFile('x')",
+  ])('still blocks %s', (src) => {
+    expect(issues(src)).toContain('js.obfuscated-name');
+  });
+
+  it.each([
+    "import process from 'node:process'; process.argv[1]",
+    "import { argv } from 'node:process'; const i = 2; argv[i]",
+    "import { env } from 'node:process'; const REGION_ENV_NAME = 'AWS_REGION'; env[REGION_ENV_NAME]",
+    "const fs = require('fs'); fs[0]",
+    "const e = require('os'); e[0]()",
+    "const t = require('http'); const i = 1; t?.[i]",
+    "import { workerData } from 'node:worker_threads'; const WORKER_FLAG = 'raster'; workerData?.[WORKER_FLAG]",
+    "import { request } from 'node:http'; const H = 'x-id'; request.headers[H]",
+    "const p = require('process'); p.env['HO' + 'ME']",
+    "const fs = require('fs'); fs.promises[0]",
+    "const fs = require('fs'); fs[12]",
+    "const fs = require('fs'); const k = 'mode'; fs.constants[k]",
+  ])('does not flag an index or a data member: %s', (src) => {
+    expect(issues(src)).not.toContain('js.obfuscated-name');
+  });
 });
 
 describe('dynamic member calls (T-E2)', () => {

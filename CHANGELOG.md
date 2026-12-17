@@ -2,6 +2,17 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Unreleased
+
+### Changed
+
+- `js.obfuscated-name` (T-E1): a member of a sensitive module reached by a computed name was flagged even when the
+  name was an index or a member of data, as bundled code does with `process.argv[1]`, `env[REGION_ENV_NAME]`,
+  `workerData?.[FLAG]` or `request.headers[H]`. A computed member now hides an API only when it names a sensitive API
+  (`exec`, `eval`, `require`, ...) at any depth, or when it is a member of the module itself or of `promises` or
+  `default` in it, and is not an index. Of the 11 scanned packages that had this finding, 9 lose it and 2 move from
+  BLOCK to REVIEW.
+
 ## 0.2.2 — 2026-12-17
 
 Fewer false alarms, found by scanning about 600 new and popular MCP servers and skill repositories.
