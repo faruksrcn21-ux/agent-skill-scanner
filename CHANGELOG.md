@@ -12,6 +12,11 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   `md.frontmatter-not-yaml`; its name and description are the package's claim. Anything else that does not
   parse, a duplicate or forbidden key, and failures other than syntax stay INCOMPLETE. Rescanning the 47 scanned
   targets with such errors: 234 frontmatter blocks now read, and 12 targets move from INCOMPLETE to REVIEW.
+- JSON with comments (T-A4): `tsconfig.json` and `jsconfig.json` (with their `.base`-style variants),
+  `.vscode/*.json`, dev-container, Deno, Biome, ESLint and TSLint configs are read by their tools with
+  comments and trailing commas, and `tsc --init` writes them that way. When such a file fails the strict parse,
+  comments and trailing commas outside strings are blanked and it is parsed again, just as strictly and with
+  the same limits. Every other JSON file stays strict, and a JSONC file that is still broken stays INCOMPLETE.
 
 ## 0.2.3 — 2026-12-17
 

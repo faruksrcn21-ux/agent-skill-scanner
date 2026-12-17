@@ -12,6 +12,7 @@ import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
 import { CodeAnalyzer, type CodeLanguage } from './code/index.ts';
 import { isRequirementsFile, packageDeps, requirementsDeps } from './deps.ts';
+import { isJsoncFile, stripJsonc } from './jsonc.ts';
 import { notebookParts } from './notebook.ts';
 import { type Hit, RuleSink } from './sink.ts';
 import { scanInstructions } from './text/instructions.ts';
@@ -79,6 +80,17 @@ async function analyzeNotebook(ctx: Context, path: string, text: string): Promis
   if (parts.python.trim() !== '') await analyzeCode(ctx, path, parts.python, 'python', false);
 }
 
+/**
+ * T-A4: strict JSON; a JSONC file (tsconfig.json ...) that fails gets one more strict parse, with the same
+ * limits, after comments and trailing commas are removed. Brackets in comments then no longer count as depth.
+ */
+async function parseJsonFile(parser: Parser, path: string, text: string): Promise<ParseOutcome> {
+  const strict = await parser.parseJson(text);
+  if (strict.ok || !isJsoncFile(path)) return strict;
+  const stripped = stripJsonc(text);
+  return stripped === undefined ? strict : parser.parseJson(stripped);
+}
+
 async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   const { path } = file;
   const { sink, parser } = ctx;
@@ -131,7 +143,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       break;
     }
     case 'json': {
-      const value = await parsed(parser.parseJson(text));
+      const value = await parsed(parseJsonFile(parser, path, text));
       manifest(value);
       if (manifestKind(path) === 'package') sink.addHits(packageDeps(value), path); // T-E13
       break;
