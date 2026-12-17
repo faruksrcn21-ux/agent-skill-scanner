@@ -11,7 +11,10 @@ export type { JsFlavor, WorkerReply, WorkerTask } from './protocol.ts';
 
 export interface Parser {
   parseJson(text: string): Promise<ParseOutcome>;
+  /** One YAML document; more than one is a syntax error. */
   parseYaml(text: string): Promise<ParseOutcome>;
+  /** A YAML file of any number of documents, as a list with one entry per document. */
+  parseYamlStream(text: string): Promise<ParseOutcome>;
   /** Self-check: number of environment variables visible inside the worker (expected: 0). */
   probeWorkerEnv(): Promise<number>;
   /** Stops the worker. The parser starts a new one if it is used again. */
@@ -24,6 +27,7 @@ export function createParser(limits: Limits = DEFAULT_LIMITS, deadline?: Deadlin
   return Object.freeze({
     parseJson: (text: string) => isolated.run({ kind: 'json', text, limits: data }),
     parseYaml: (text: string) => isolated.run({ kind: 'yaml', text, limits: data }),
+    parseYamlStream: (text: string) => isolated.run({ kind: 'yaml-stream', text, limits: data }),
     probeWorkerEnv: async () => {
       const outcome = await isolated.run({ kind: 'probe-env' });
       return outcome.ok && typeof outcome.value === 'number' ? outcome.value : -1;

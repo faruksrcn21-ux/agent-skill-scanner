@@ -3,7 +3,7 @@
 import { parentPort } from 'node:worker_threads';
 import { parseJsonText } from './json.ts';
 import type { WorkerReply, WorkerTask } from './protocol.ts';
-import { parseYamlText } from './yaml.ts';
+import { parseYamlStreamText, parseYamlText } from './yaml.ts';
 
 function handle(task: WorkerTask): WorkerReply {
   switch (task.kind) {
@@ -11,6 +11,8 @@ function handle(task: WorkerTask): WorkerReply {
       return parseJsonText(task.text, task.limits);
     case 'yaml':
       return parseYamlText(task.text, task.limits);
+    case 'yaml-stream':
+      return parseYamlStreamText(task.text, task.limits);
     case 'probe-env':
       return { ok: true, value: Object.keys(process.env).length };
     default:

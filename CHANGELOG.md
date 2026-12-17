@@ -17,6 +17,11 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   comments and trailing commas, and `tsc --init` writes them that way. When such a file fails the strict parse,
   comments and trailing commas outside strings are blanked and it is parsed again, just as strictly and with
   the same limits. Every other JSON file stays strict, and a JSONC file that is still broken stays INCOMPLETE.
+- Multi-document YAML (T-A4, T-B4): Kubernetes manifests and Vale styles hold several documents separated by
+  `---`, and the scan was INCOMPLETE. `.yaml` and `.yml` files are now read as a stream: every document by
+  the same rules as before (core schema, strict, no merge keys, no tags, no prototype or duplicate keys), with
+  one node budget for the whole file. Skill frontmatter stays a single document. Rescanning: oncall-skills and
+  claude-skills move from INCOMPLETE to REVIEW.
 
 ## 0.2.3 — 2026-12-17
 

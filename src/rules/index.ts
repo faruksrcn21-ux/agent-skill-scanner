@@ -149,7 +149,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       break;
     }
     case 'yaml':
-      await parsed(parser.parseYaml(text));
+      await parsed(parser.parseYamlStream(text)); // T-A4: Kubernetes manifests and the like hold several documents
       break;
     case 'js':
     case 'python':

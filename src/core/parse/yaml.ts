@@ -2,7 +2,7 @@
 // (PyYAML's !!python/object), so anything outside the YAML 1.2 core types is refused rather than
 // guessed. The document tree is walked by hand: no generic toJS(), every node is counted (aliases
 // included, against billion-laughs expansion) and every object is built without a prototype.
-import { isAlias, isMap, isScalar, isSeq, parseDocument, type Document } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, parseAllDocuments, parseDocument, type Document, type DocumentOptions, type ParseOptions, type SchemaOptions } from 'yaml';
 import {
   DataBudget,
   type DataLimits,
@@ -63,20 +63,48 @@ function walk(node: unknown, doc: Document, budget: DataBudget, depth: number): 
   throw new ParseFail('syntax');
 }
 
+const OPTIONS: ParseOptions & DocumentOptions & SchemaOptions = Object.freeze({
+  version: '1.2',
+  schema: 'core',
+  strict: true,
+  uniqueKeys: true,
+  merge: false,
+  prettyErrors: false,
+});
+
+interface Problems {
+  readonly errors: readonly { readonly code: string }[];
+  readonly warnings: readonly { readonly code: string }[];
+}
+
+/** Every error or warning of the library fails the parse; the reason tells which kind it was. */
+function checkProblems({ errors, warnings }: Problems): void {
+  if (errors.some((e) => e.code === 'DUPLICATE_KEY')) throw new ParseFail('duplicate-key');
+  if (errors.length > 0) throw new ParseFail('syntax');
+  if (warnings.some((w) => w.code === 'TAG_RESOLVE_FAILED')) throw new ParseFail('unsupported-tag');
+  if (warnings.length > 0) throw new ParseFail('syntax');
+}
+
+/** One YAML document. More than one is a syntax error: SKILL.md frontmatter is a single document. */
 export function parseYamlText(text: string, limits: DataLimits): ParseOutcome {
   return outcomeOf(() => {
-    const doc = parseDocument(text, {
-      version: '1.2',
-      schema: 'core',
-      strict: true,
-      uniqueKeys: true,
-      merge: false,
-      prettyErrors: false,
-    });
-    if (doc.errors.some((e) => e.code === 'DUPLICATE_KEY')) throw new ParseFail('duplicate-key');
-    if (doc.errors.length > 0) throw new ParseFail('syntax');
-    if (doc.warnings.some((w) => w.code === 'TAG_RESOLVE_FAILED')) throw new ParseFail('unsupported-tag');
-    if (doc.warnings.length > 0) throw new ParseFail('syntax');
+    const doc = parseDocument(text, OPTIONS);
+    checkProblems(doc);
     return walk(doc.contents, doc, new DataBudget(limits), 0);
+  });
+}
+
+/**
+ * A YAML file as a stream of documents (Kubernetes manifests, Vale styles): a frozen list with one entry
+ * per document, read by the same rules as a single one. One budget counts the nodes of all documents, so
+ * many documents, empty ones included, cannot get past the node limit. Every document must pass.
+ */
+export function parseYamlStreamText(text: string, limits: DataLimits): ParseOutcome {
+  return outcomeOf(() => {
+    const docs = parseAllDocuments(text, OPTIONS);
+    if ('empty' in docs) checkProblems(docs); // no document: problems are on the stream itself
+    for (const doc of docs) checkProblems(doc);
+    const budget = new DataBudget(limits);
+    return Object.freeze(docs.map((doc) => walk(doc.contents, doc, budget, 0)));
   });
 }

@@ -70,6 +70,12 @@ describe('analyzeFiles', () => {
     expect(decide([{ layer: 'rules', ...out }]).verdict).toBe('INCOMPLETE');
   });
 
+  it('reads every document of a multi-document YAML file, and fails closed on any of them (T-A4)', async () => {
+    expect(await codes([file('k8s/app.yaml', 'kind: Service\n---\nkind: Deployment\n')])).toEqual([]);
+    expect(await codes([file('k8s/app.yml', 'kind: Service\n---\nx: !!python/object/apply:os.system ["echo"]\n')])).toEqual(['parse.unsupported-tag']);
+    expect(await codes([file('SKILL.md', '---\nname: a\n---\nBody\n'), file('a.yaml', 'a: 1\n---\na: [1\n')])).toEqual(['parse.syntax']);
+  });
+
   it('analyzes Python in the worker (T-E2)', async () => {
     const out = await analyzeFiles(
       [file('tool.py', 'import json\nprint(json.dumps({}))\n'), file('bin/run', '#!/usr/bin/env python3\n\nexec(code)\n')],

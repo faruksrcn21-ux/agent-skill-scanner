@@ -5,7 +5,7 @@ import type { DataLimits, ParseOutcome } from './safe-data.ts';
 export type JsFlavor = 'js' | 'ts' | 'tsx' | 'dts';
 
 export type WorkerTask =
-  | { readonly kind: 'json' | 'yaml'; readonly text: string; readonly limits: DataLimits }
+  | { readonly kind: 'json' | 'yaml' | 'yaml-stream'; readonly text: string; readonly limits: DataLimits }
   /** Static analysis of code; handled by the code worker (src/rules/code). */
   | { readonly kind: 'js'; readonly text: string; readonly flavor: JsFlavor; readonly maxAstDepth: number }
   | { readonly kind: 'python'; readonly text: string; readonly maxAstDepth: number }

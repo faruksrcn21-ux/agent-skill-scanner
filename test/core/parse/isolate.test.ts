@@ -27,6 +27,16 @@ describe('isolated parsing', () => {
     expect(Object.getPrototypeOf(j.value)).toBeNull();
   });
 
+  it('parses multi-document YAML as a stream in the worker, and not as one document', async () => {
+    const p = parser();
+    const s = await p.parseYamlStream('kind: A\n---\nkind: B\n');
+    expect(s.ok && JSON.parse(JSON.stringify(s.value))).toEqual([{ kind: 'A' }, { kind: 'B' }]);
+    if (!s.ok || !Array.isArray(s.value)) throw new Error('unexpected');
+    expect(Object.getPrototypeOf(s.value[0])).toBeNull();
+    expect(await p.parseYaml('kind: A\n---\nkind: B\n')).toEqual({ ok: false, reason: 'syntax' });
+    expect(await p.parseYamlStream('a: 1\n---\nx: !custom y\n')).toEqual({ ok: false, reason: 'unsupported-tag' });
+  });
+
   it('passes hostile-input failures through from the worker', async () => {
     const p = parser();
     expect(await p.parseJson('{"__proto__":{"x":1}}')).toEqual({ ok: false, reason: 'forbidden-key' });
