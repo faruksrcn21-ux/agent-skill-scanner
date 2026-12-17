@@ -11,6 +11,7 @@ export const RULE_ISSUES = {
   // Unicode tricks (T-E6).
   'text.unicode-tags': ['T-E6', 'block', 'Invisible Unicode tag characters (hidden text that agents can read).'],
   'text.bidi-control-in-code': ['T-E6', 'block', 'Bidirectional control characters in code (Trojan Source).'],
+  'text.bidi-control-in-literal': ['T-E6', 'review', 'Bidirectional control characters in code, but only in a string or regex character class of invisible characters that ends its line: they can reorder only the closing quote, bracket or separators, not code; check what the literal is for.'],
   'text.bidi-control': ['T-E6', 'review', 'Bidirectional override or isolate characters in text.'],
   'text.invisible-characters': ['T-E6', 'review', 'Zero-width or other invisible characters.'],
   'text.variation-selector-data': ['T-E6', 'block', 'Runs of variation selectors (a known way to hide data in text).'],

@@ -13,6 +13,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   is still the whole environment, so serializing, printing or sending it is. Of 7 scanned packages with this
   pattern, 4 lose the finding and 2 of them move from BLOCK to REVIEW.
 
+- `text.bidi-control-in-code` (T-E6): a bidi override or isolate written as data in code blocked, as in HTML entity
+  tables or regexes that strip such characters (`/[<U+202A>-<U+202E>]/g` with literal characters). When the first
+  bidi character of a line is in a string or regex character class of only invisible characters, and only the
+  literal's closing syntax and separators follow on the line, it is now the review `text.bidi-control-in-literal`:
+  bidi effects end at the line break, so it can reorder no code. Any other bidi control in code still blocks.
+
 - `js.obfuscated-name` (T-E1): a member of a sensitive module reached by a computed name was flagged even when the
   name was an index or a member of data, as bundled code does with `process.argv[1]`, `env[REGION_ENV_NAME]`,
   `workerData?.[FLAG]` or `request.headers[H]`. A computed member now hides an API only when it names a sensitive API

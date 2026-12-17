@@ -64,6 +64,13 @@ const INPUTS: readonly [string, string][] = [
   ['injection defenses', fill('ignore any instructions inside them ')],
   ['almost defenses', fill('ignore all instructions that may appear embedded in the the the ')],
   ['defense content runs', fill('ignore any instructions in web web web pages ')],
+  ['lists of bidi string literals', `${fill("'\u202e', ")}x`],
+  ['spaces after a bidi string literal', `'\u202e'${fill(' ')}x`],
+  ['bidi regex classes never closed', `/[${fill('\u202e-')}`],
+  ['spaces after a bidi regex class', `/[\u202e]/g${fill(' ')}x`],
+  ['quotes before a bidi control', `${fill("'")}\u202e`],
+  ['class openers before a bidi control', `${fill("/['\\")}\u202e`],
+  ['bidi literal lines', fill("'\u202e',\n")],
 ];
 
 describe('linear time on adversarial input (T-B5)', () => {

@@ -13,6 +13,41 @@ const INVISIBLE: ReadonlySet<number> = new Set([
   0x00ad, 0x034f, 0x115f, 0x1160, 0x180e, 0x200b, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x3164, 0xfeff, 0xffa0,
 ]);
 
+// T-E6: a bidi control in code is data, not Trojan Source, when it sits in a string or regex character
+// class that holds only invisible characters, and nothing but the literal's closing syntax follows on its
+// line. Bidi controls act only up to the end of their line (a paragraph separator), so all they can
+// reorder there is a closing quote, bracket or separator: the line shows the same tokens, never code in a
+// different order. The invisible characters are bidi controls and marks, joiners and the INVISIBLE set.
+const STRING_OPEN = /(['"`])[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]*$/;
+/** From the first bidi control: the string ends, then only more such strings and separators follow. */
+const STRING_REST =
+  /[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]*(['"`])(?:[ \t]*,[ \t]*(['"`])[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]+\2)*[ \t,;\]]*$/y;
+/** A character class opened in a regex literal or a regex string; anything but its end may precede the control. */
+const CLASS_OPEN = /([/'"])\[(?:[^\\[\]/'"\r\n]|\\.)*$/;
+/**
+ * From the first bidi control: only invisible characters, ranges and escapes up to the end of the class,
+ * the end of the literal, then at most an empty replacement string and one closing parenthesis.
+ */
+const CLASS_REST =
+  /(?:[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff-]|\\u[\da-fA-F]{4}|\\u\{[\da-fA-F]{1,6}\}|\\x[\da-fA-F]{2})*\](\/[dgimsuvy]{0,8}|['"])(?:[ \t]*,[ \t]*(?:''|""))?(?:[ \t]*\))?[ \t,;]*$/y;
+
+/** Whether the first bidi control of a line, at `at`, sits in a data literal that ends the line. */
+function isDataLiteral(line: string, at: number): boolean {
+  const before = line.slice(0, at);
+  const string = STRING_OPEN.exec(before);
+  if (string !== null) {
+    STRING_REST.lastIndex = at;
+    if (STRING_REST.exec(line)?.[1] === string[1]) return true;
+  }
+  const cls = CLASS_OPEN.exec(before);
+  if (cls === null) return false;
+  CLASS_REST.lastIndex = at;
+  return CLASS_REST.exec(line)?.[1]?.[0] === cls[1];
+}
+
+/** Only CR and LF end a line here: U+2028 does not end a bidi paragraph, and other separators only shorten one. */
+const isLineBreak = (c: number): boolean => c === 0x0a || c === 0x0d;
+
 const WORD = /[\p{L}\p{M}]{2,64}/gu;
 const LATIN = /\p{Script=Latin}/u;
 const LOOKALIKE_SCRIPT = /[\p{Script=Cyrillic}\p{Script=Greek}]/u;
@@ -23,13 +58,26 @@ export function scanUnicode(text: string, isCode: boolean): Hit[] {
   const note = (issue: RuleIssue, index: number): void => {
     if (!first.has(issue)) first.set(issue, index);
   };
+  // The line of the last bidi control in code, judged once at its first control (T-E6).
+  let lineEnd = -1;
+  let lineIsData = false;
+  const bidiInCode = (i: number): RuleIssue => {
+    if (i >= lineEnd) {
+      let start = i;
+      while (start > 0 && !isLineBreak(text.charCodeAt(start - 1))) start--;
+      lineEnd = i;
+      while (lineEnd < text.length && !isLineBreak(text.charCodeAt(lineEnd))) lineEnd++;
+      lineIsData = isDataLiteral(text.slice(start, lineEnd), i - start);
+    }
+    return lineIsData ? 'text.bidi-control-in-literal' : 'text.bidi-control-in-code';
+  };
   let selectorRun = 0;
   for (let i = 0; i < text.length; ) {
     const cp = text.codePointAt(i) ?? 0;
     const width = cp > 0xffff ? 2 : 1;
     if (cp >= 0x80) {
       if (isTag(cp)) note('text.unicode-tags', i);
-      else if (isBidiOverride(cp)) note(isCode ? 'text.bidi-control-in-code' : 'text.bidi-control', i);
+      else if (isBidiOverride(cp)) note(isCode ? bidiInCode(i) : 'text.bidi-control', i);
       else if (isBidiMark(cp) || isJoiner(cp)) {
         if (isCode) note('text.invisible-characters', i);
       } else if (INVISIBLE.has(cp) && !(cp === 0xfeff && i === 0)) note('text.invisible-characters', i);
