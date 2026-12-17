@@ -47,7 +47,7 @@ Requires Node.js 22.12 or later.
 
 ```sh
 # From a GitHub release (check the SHA-256 in the release notes first)
-npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.2.3/qamarlynx-agent-skill-scanner-0.2.3.tgz
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.2.4/qamarlynx-agent-skill-scanner-0.2.4.tgz
 
 # From npm, once available
 npx @qamarlynx/agent-skill-scanner <path>
