@@ -1490,7 +1490,16 @@ function codegenName(prop: AstNode): 'self' | 'scope' | undefined {
     : callee?.type === 'MemberExpression' && callee['computed'] !== true ? text(child(callee, 'property'), 'name')
     : undefined;
   const args = children(value, 'arguments');
-  return cls === 'Name' && args.length === 1 && args[0]?.type === 'StringLiteral' && text(args[0], 'value') === name ? name : undefined;
+  return cls === 'Name' && args.length === 1 && plainText(args[0]) === name ? name : undefined;
+}
+
+/** The text of a string literal, or of a template literal without values (bundlers such as Vite write those). */
+function plainText(n: AstNode | undefined): string | undefined {
+  if (n?.type === 'StringLiteral') return text(n, 'value');
+  if (n?.type !== 'TemplateLiteral' || children(n, 'expressions').length > 0) return undefined;
+  const value = children(n, 'quasis')[0]?.['value'];
+  const cooked = typeof value === 'object' && value !== null ? (value as { cooked?: unknown }).cooked : undefined;
+  return typeof cooked === 'string' ? cooked : undefined;
 }
 
 /** A template literal's text piece that is empty. */

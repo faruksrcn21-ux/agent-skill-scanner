@@ -36,6 +36,10 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   mcp-remote and the Cloudflare and Neon MCP servers move from BLOCK to REVIEW.
 - Shell comments that name a persistence path (T-E15): `# Add this to ~/.bashrc` in a script or a SKILL.md code block
   runs nothing; it is now the review "only names this path". A command on any line of the same text still blocks.
+- The ajv validator bundled by Vite (T-E2): Vite writes every string as a template literal, so ajv's names object
+  became ``self: new t.Name(`self`)`` and was not recognized; its compile step blocked as dynamic code (and as
+  running downloaded code next to network access) in @modelcontextprotocol/inspector. A template literal without
+  values now counts like a string there, and only there.
 
 ## 0.2.4 — 2026-12-17
 

@@ -207,6 +207,8 @@ function compile(sourceCode) {
     ['ajv as compiled', AJV],
     ['ajv minified', MINIFIED],
     ['quoted keys and a bare Name class', 'const n = { "self": new Name("self"), "scope": new Name("scope") }; const f = new Function(`${n.self}`, `${n.scope}`, code);'],
+    // Vite (as in @modelcontextprotocol/inspector) writes every string as a template literal.
+    ['ajv bundled by Vite', 'var a={this:new t.Name(`this`),self:new t.Name(`self`),scope:new t.Name(`scope`)};let i=Function(`${r.default.self}`,`${r.default.scope}`,g)(this,this.scope.get());'],
   ])('reviews instead of blocking: %s', (_, src) => {
     expect(issues(src)).toEqual(['js.eval-codegen']);
   });
@@ -222,6 +224,9 @@ function compile(sourceCode) {
     ['a computed key', 'const n = { [self]: new X.Name("self"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
     ['a computed class name', 'const n = { self: new X[Name]("self"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
     ['a name with two arguments', 'const n = { self: new X.Name("self", 1), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a template name with a value', 'const n = { self: new X.Name(`self${s}`), scope: new X.Name(`scope`) }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a template name with other text', 'const n = { self: new X.Name(`x`), scope: new X.Name(`scope`) }; new Function(`${n.self}`, `${n.scope}`, src)'],
+    ['a template name of two pieces', 'const n = { self: new X.Name(`se${""}lf`), scope: new X.Name(`scope`) }; new Function(`${n.self}`, `${n.scope}`, src)'],
     ['a name called without new', 'const n = { self: X.Name("self"), scope: new X.Name("scope") }; new Function(`${n.self}`, `${n.scope}`, src)'],
     ['only one name defined', 'const n = { self: new X.Name("self") }; new Function(`${n.self}`, `${n.scope}`, src)'],
     ['a decoded body', fn('`${n.self}`', '`${n.scope}`', 'atob(x)')],
