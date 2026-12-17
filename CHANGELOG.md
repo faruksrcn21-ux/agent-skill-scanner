@@ -4,6 +4,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## Unreleased
 
+### Fixed
+
+- TypeScript declaration files (`.d.ts`, `.d.mts`, `.d.cts`) were parsed as ordinary TypeScript, where a declaration
+  without a value (`export const CREDENTIALS: string`) is a syntax error, so a package shipping one was INCOMPLETE.
+  They are now parsed as declaration files; any code in them is still analyzed (T-G6).
+
 ### Changed
 
 - Persistence claims (T-E15): tools that set up an agent change its settings, and many say so: "NPX installer for

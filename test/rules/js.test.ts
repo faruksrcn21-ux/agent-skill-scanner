@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeJs } from '../../src/rules/js/analyze.ts';
 
-const issues = (src: string, flavor: 'js' | 'ts' | 'tsx' = 'js', depth = 1000): string[] =>
+const issues = (src: string, flavor: 'js' | 'ts' | 'tsx' | 'dts' = 'js', depth = 1000): string[] =>
   analyzeJs(src, flavor, depth).map((h) => h.issue).sort();
 const b64 = (s: string): string => Buffer.from(s).toString('base64');
 const hex = (s: string): string => Buffer.from(s).toString('hex');
@@ -284,6 +284,17 @@ describe('parsing (T-G6, T-B4)', () => {
 
   it('reports recovered errors and still analyzes the file', () => {
     expect(issues('let a; let a; eval(x)')).toEqual(['js.eval-dynamic', 'js.parse-error']);
+  });
+
+  // T-G6: a declaration file holds declarations without values (`export const X: string`), which are not
+  // errors there; anywhere else they are. Code in a declaration file is still analyzed.
+  it('parses TypeScript declaration files as declarations', () => {
+    const dts = 'export interface Named { id?: string }\nexport const CREDENTIALS: string\nexport function folderId(dir: string): string\n';
+    expect(issues(dts, 'dts')).toEqual([]);
+    expect(issues(dts, 'ts')).toEqual(['js.parse-error']);
+    expect(issues("export const A: string\neval(atob(x))", 'dts')).toContain('js.eval-dynamic');
+    expect(issues('const a = 1 +;', 'dts')).toEqual(['js.parse-error']);
+    expect(issues('eval(<any>x)', 'dts')).toEqual(['js.eval-dynamic']); // a type assertion, not JSX
   });
 
   it('reports trees deeper than the limit', () => {

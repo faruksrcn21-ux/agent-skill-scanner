@@ -31,7 +31,20 @@ describe('CodeAnalyzer', () => {
     expect(jsFlavor('a/b.tsx')).toBe('tsx');
     expect(jsFlavor('a.MTS')).toBe('ts');
     expect(jsFlavor('bin/tool')).toBe('js');
+    expect(jsFlavor('bin/credentials.d.ts')).toBe('dts');
+    expect(jsFlavor('a/B.D.MTS')).toBe('dts');
+    expect(jsFlavor('types.d.cts')).toBe('dts');
+    expect(jsFlavor('a.d.tsx')).toBe('tsx');
+    expect(jsFlavor('d.ts')).toBe('ts');
+    expect(jsFlavor('a.d.js')).toBe('js');
+    expect(jsFlavor('a.dts')).toBe('js');
+    expect(jsFlavor('a.d.ts.js')).toBe('js');
+    expect(jsFlavor('a.dxts')).toBe('js');
   });
+
+  it('parses declaration files in the worker (T-G6)', async () => {
+    expect(await analyzer().analyze('export const CREDENTIALS: string\n', 'bin/credentials.d.ts', 'js')).toEqual({ ok: true, hits: [], caps: [] });
+  }, 30_000);
 
   it('reports a deep tree that overflows the worker stack as too deep (T-B4)', async () => {
     const out = await analyzer({ workerStackMb: 1 }).analyze(`${'('.repeat(50_000)}1${')'.repeat(50_000)}`, 'a.js', 'js');

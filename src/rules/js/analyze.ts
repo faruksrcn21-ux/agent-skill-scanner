@@ -5,7 +5,7 @@
 // dangerous code behind a time bomb or an environment check (T-E10, T-E11).
 // Nothing from the scanned file is ever executed: folding only evaluates a fixed set of string and
 // number operations on literal data.
-import { parse } from '@babel/parser';
+import { type ParserPlugin, parse } from '@babel/parser';
 import type { JsFlavor } from '../../core/parse/index.ts';
 import { type CapEvidence, type Capability, MODIFY_CALL, pathCapabilities, shellCapabilities } from '../claims/capability.ts';
 import { CI_ENV_VARS, type GateKind, Gates, isAbsoluteTime, isSandboxArtifact, isYear } from '../code/gates.ts';
@@ -46,7 +46,16 @@ const PARSE_OPTIONS = {
   allowNewTargetOutsideFunction: true,
   allowSuperOutsideMethod: true,
 } as const;
-const PLUGINS: Readonly<Record<JsFlavor, ('jsx' | 'typescript')[]>> = { js: ['jsx'], ts: ['typescript'], tsx: ['typescript', 'jsx'] };
+/**
+ * Parser plugins per flavor. A declaration file allows declarations without values (`export const X: string`);
+ * it still parses any code in the file, so analysis is not lost (T-G6).
+ */
+const PLUGINS: Readonly<Record<JsFlavor, ParserPlugin[]>> = {
+  js: ['jsx'],
+  ts: ['typescript'],
+  tsx: ['typescript', 'jsx'],
+  dts: [['typescript', { dts: true }]],
+};
 
 /** Keys that never hold code. */
 const SKIP_KEYS: ReadonlySet<string> = new Set([

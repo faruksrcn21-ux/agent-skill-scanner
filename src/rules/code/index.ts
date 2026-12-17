@@ -16,9 +16,13 @@ export type CodeOutcome =
   | { readonly ok: true; readonly hits: readonly Hit[]; readonly caps: readonly CapEvidence[] }
   | { readonly ok: false; readonly reason: ParseFailure };
 
+/** A TypeScript declaration file: `x.d.ts`, `x.d.mts`, `x.d.cts` (T-G6). */
+const DECLARATION_FILE = /\.d\.[mc]?ts$/i;
+
 export function jsFlavor(path: string): JsFlavor {
   const ext = extensionOf(path);
   if (ext === 'tsx') return 'tsx';
+  if (DECLARATION_FILE.test(path)) return 'dts';
   return ext === 'ts' || ext === 'mts' || ext === 'cts' ? 'ts' : 'js';
 }
 
