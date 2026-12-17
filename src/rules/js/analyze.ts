@@ -130,7 +130,7 @@ const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
   'js.eval-dynamic', 'js.eval-literal', 'js.eval-codegen', 'js.dynamic-import', 'js.hidden-payload', 'js.download-and-execute', 'shell.download-pipe-exec',
   'shell.encoded-command', 'shell.reverse-shell', 'shell.secret-exfiltration', 'shell.download-and-execute',
 ]);
-const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence']);
+const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence', 'mcp-config']);
 const YEAR_GETTERS: ReadonlySet<string> = new Set(['getFullYear', 'getUTCFullYear', 'getYear']);
 const EXIT_CALLS: ReadonlySet<string> = new Set(['process.exit', 'process.abort', 'process.kill']);
 /** Nodes looked at in one branch test; a longer test is cut there. */

@@ -36,7 +36,7 @@ const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
   'py.eval-dynamic', 'py.eval-literal', 'py.dynamic-import', 'py.hidden-payload', 'py.download-and-execute', 'shell.download-pipe-exec',
   'shell.encoded-command', 'shell.reverse-shell', 'shell.secret-exfiltration', 'shell.download-and-execute',
 ]);
-const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence']);
+const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence', 'mcp-config']);
 /** Recursive deletes: dangerous behind a time or environment test (a wiper). */
 const TREE_REMOVES: ReadonlySet<string> = new Set(['shutil.rmtree', 'os.removedirs']);
 const NOW_CALLS: ReadonlySet<string> = new Set([

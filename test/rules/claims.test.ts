@@ -134,10 +134,22 @@ describe('pathCapabilities', () => {
     ['~/.ssh/authorized_keys', 'persistence'],
     ['.git/hooks/pre-commit', 'persistence'],
     ['.claude/settings.json', 'persistence'],
-    ['claude_desktop_config.json', 'persistence'],
+    ['claude_desktop_config.json', 'mcp-config'],
+    ['Claude/claude_desktop_config.json', 'mcp-config'],
+    ['.cursor/mcp.json', 'mcp-config'],
+    ['.mcp.json', 'mcp-config'],
+    ['/repo/.mcp.json', 'mcp-config'],
     ['schtasks /create /tn x', 'persistence'],
   ])('finds %s', (value, cap) => {
     expect(pathCapabilities(value)).toContain(cap);
+  });
+
+  it.each(['claude_desktop_config.json', '.cursor/mcp.json', '.mcp.json'])('reports %s as an MCP config only, not other persistence', (value) => {
+    expect(pathCapabilities(value)).toEqual(['mcp-config']);
+  });
+
+  it.each(['mcp.json', 'my.mcp.json.bak', 'cursor/mcp.json'])('ignores %s', (value) => {
+    expect(pathCapabilities(value)).not.toContain('mcp-config');
   });
 
   it.each(['.ssh', '.aws', '.profile', 'id_ed25519.pub', 'sshd_config', 'my.profile.json', 'cookies', 'settings.json', 'hooks', 'environment', 'README.md', 'https://example.invalid'])(

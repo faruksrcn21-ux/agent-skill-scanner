@@ -27,6 +27,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   aliases and TypeScript casts) is now the new review `js.aliased-name`. A name built from pieces, decoded, read from
   an array or object, or a template with values still blocks. What the code does with the name is analyzed as
   before.
+- MCP servers that add themselves to an MCP client config (T-E15): `npx <server> init` commands that write
+  claude_desktop_config.json, .cursor/mcp.json or .mcp.json blocked as undeclared persistence, though an entry
+  there is how an MCP server is set up. A package that says it is an MCP server (the word "MCP" or "Model Context
+  Protocol" in its name or description) now declares that: the finding is the review `claims.persistence`. Shell
+  profiles, scheduled tasks, git hooks, startup items and agent settings (`.claude/settings.json`, whose hooks run
+  commands) still block, and so does an MCP config written by a package that does not say it is an MCP server.
+  mcp-remote and the Cloudflare and Neon MCP servers move from BLOCK to REVIEW.
+- Shell comments that name a persistence path (T-E15): `# Add this to ~/.bashrc` in a script or a SKILL.md code block
+  runs nothing; it is now the review "only names this path". A command on any line of the same text still blocks.
 
 ## 0.2.4 — 2026-12-17
 

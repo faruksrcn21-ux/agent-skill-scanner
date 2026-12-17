@@ -1,17 +1,20 @@
 // What a package's code can do (T-E15): reach the network, run programs, read credentials, set up
-// persistence. Detected by capability, not by signature, and later compared with what the package
+// persistence, change an MCP client's config (how an MCP server is set up, so an MCP server declares it). Detected by capability, not by signature, and later compared with what the package
 // claims. Text patterns over string values and shell lines only; nothing is ever executed.
 // T-B5: every regex is linear: alternations of fixed words, bounded repetition, no nested quantifiers.
 // Long text is matched in overlapping windows, so padding cannot push a pattern out of view.
 
-export const CAPABILITIES = ['network', 'exec', 'secrets', 'persistence'] as const;
+export const CAPABILITIES = ['network', 'exec', 'secrets', 'persistence', 'mcp-config'] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
 export interface CapEvidence {
   readonly cap: Capability;
   readonly line?: number;
   readonly excerpt?: string;
-  /** Persistence only: the file names the path but neither changes files nor runs commands (T-E15). */
+  /**
+   * Persistence and MCP configs only (T-E15): the file names the path but neither changes files nor runs
+   * commands, or a shell comment names it.
+   */
   readonly mention?: boolean;
 }
 
@@ -52,7 +55,16 @@ const SECRET_PATH =
  * hooks, and the settings of agents (a changed agent config survives the session, T-E15).
  */
 const PERSISTENCE =
-  /[\\/~]\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|(?:>{1,2}\s{0,5}|\btee\s{1,5}(?:-a\s{1,5})?)\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|\bcrontab\b|[\\/]cron\.(?:d|daily|hourly|weekly|monthly)\b|[\\/]spool[\\/]cron\b|\blaunch(?:agents|daemons)\b|systemd[\\/]user\b|\.config[\\/]autostart\b|start menu[\\/]programs[\\/]startup\b|currentversion[\\/]{1,2}run(?:once)?\b|\bauthorized_keys\b|\.git[\\/]hooks\b|\.claude[\\/]settings(?:\.local)?\.json\b|(?:^|[\\/])\.mcp\.json\b|\bclaude_desktop_config\.json\b|\.cursor[\\/]mcp\.json\b|\bmicrosoft\.powershell_profile\.ps1\b|\$profile\b|\bschtasks\b|\blaunchctl\s{1,10}(?:load|bootstrap)\b|\bsystemctl\s{1,10}--user\s{1,10}enable\b/i;
+  /[\\/~]\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|(?:>{1,2}\s{0,5}|\btee\s{1,5}(?:-a\s{1,5})?)\.(?:bashrc|bash_profile|bash_login|zshrc|zprofile|zshenv|zlogin|profile|kshrc|cshrc|tcshrc)(?![\w-])|\bcrontab\b|[\\/]cron\.(?:d|daily|hourly|weekly|monthly)\b|[\\/]spool[\\/]cron\b|\blaunch(?:agents|daemons)\b|systemd[\\/]user\b|\.config[\\/]autostart\b|start menu[\\/]programs[\\/]startup\b|currentversion[\\/]{1,2}run(?:once)?\b|\bauthorized_keys\b|\.git[\\/]hooks\b|\.claude[\\/]settings(?:\.local)?\.json\b|\bmicrosoft\.powershell_profile\.ps1\b|\$profile\b|\bschtasks\b|\blaunchctl\s{1,10}(?:load|bootstrap)\b|\bsystemctl\s{1,10}--user\s{1,10}enable\b/i;
+
+/** The config files of MCP clients: an entry there starts an MCP server with the client (T-E15). */
+const MCP_CONFIG = /(?:^|[\\/])\.mcp\.json\b|\bclaude_desktop_config\.json\b|\.cursor[\\/]mcp\.json\b/i;
+
+/** Capabilities that a path only names unless the code acts on it (T-E15). */
+export const PATH_CAPS: ReadonlySet<Capability> = new Set<Capability>(['persistence', 'mcp-config']);
+
+/** A shell comment line: what it names, it does not run. */
+const SHELL_COMMENT = /^\s{0,200}#/;
 
 /**
  * A network tool named anywhere in a shell line: behind a path, a prefix (nohup, VAR=x, if), inside
@@ -70,20 +82,26 @@ export function pathCapabilities(value: string): Capability[] {
   const caps: Capability[] = [];
   if (someWindow(value, SECRET_PATH)) caps.push('secrets');
   if (someWindow(value, PERSISTENCE)) caps.push('persistence');
+  if (someWindow(value, MCP_CONFIG)) caps.push('mcp-config');
   return caps;
 }
 
 /**
  * Capabilities of shell text, line by line: the first evidence of each, with its 1-based line.
- * With `pathsOnly` (code in other languages), only paths count, not shell commands.
+ * With `pathsOnly` (code in other languages), only paths count, not shell commands. A persistence or MCP
+ * config path in a comment line is only named (T-E15); a later line that is not a comment replaces it.
  */
 export function shellCapabilities(text: string, pathsOnly = false): CapEvidence[] {
   const found = new Map<Capability, CapEvidence>();
-  const note = (cap: Capability, line: number, excerpt: string): void => {
-    if (!found.has(cap)) found.set(cap, { cap, line, excerpt: excerpt.trim().slice(0, CAP_EXCERPT) });
+  const note = (cap: Capability, line: number, excerpt: string, comment = false): void => {
+    const known = found.get(cap);
+    if (known !== undefined && (known.mention !== true || comment)) return;
+    const e: { -readonly [K in keyof CapEvidence]: CapEvidence[K] } = { cap, line, excerpt: excerpt.trim().slice(0, CAP_EXCERPT) };
+    if (comment) e.mention = true;
+    found.set(cap, e);
   };
   let lineNo = 0;
-  for (let start = 0; start <= text.length && found.size < CAPABILITIES.length; ) {
+  for (let start = 0; start <= text.length; ) {
     let end = text.indexOf('\n', start);
     if (end === -1) end = text.length;
     lineNo++;
@@ -92,7 +110,8 @@ export function shellCapabilities(text: string, pathsOnly = false): CapEvidence[
     if (line.trim() === '') continue;
     if (!pathsOnly && someWindow(line, SHELL_NETWORK)) note('network', lineNo, line);
     if (!pathsOnly && someWindow(line, SHELL_ENV_DUMP)) note('secrets', lineNo, line);
-    for (const cap of pathCapabilities(line)) note(cap, lineNo, line);
+    const comment = SHELL_COMMENT.test(line);
+    for (const cap of pathCapabilities(line)) note(cap, lineNo, line, comment && PATH_CAPS.has(cap));
   }
   return [...found.values()];
 }

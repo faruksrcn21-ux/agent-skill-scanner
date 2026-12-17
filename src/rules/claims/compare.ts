@@ -72,6 +72,7 @@ function judge({ folders, evidence: ev }: Scope): ClaimHit[] {
   const exec = ev.get('exec');
   const secrets = ev.get('secrets');
   const persistence = ev.get('persistence');
+  const mcpConfig = ev.get('mcp-config');
   if (net !== undefined && !declared('network')) out.push(hitAt('claims.undeclared-network', net));
   if (exec !== undefined && !declared('exec')) out.push(hitAt('claims.undeclared-exec', exec));
   if (secrets !== undefined) {
@@ -83,6 +84,9 @@ function judge({ folders, evidence: ev }: Scope): ClaimHit[] {
   }
   if (persistence !== undefined) {
     out.push(hitAt(declared('persistence') ? 'claims.persistence' : 'claims.undeclared-persistence', persistence));
+  }
+  if (mcpConfig !== undefined) {
+    out.push(hitAt(declared('mcp-config') ? 'claims.persistence' : 'claims.undeclared-persistence', mcpConfig));
   }
   return out;
 }

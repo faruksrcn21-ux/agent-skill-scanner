@@ -1,6 +1,6 @@
 // Shared by the JS and Python analyzers (T-E1): limits on constant folding, decoding of encoded
 // literals, and the test for whether decoded text is a payload (commands, code or URLs).
-import { CAP_EXCERPT, type CapEvidence, type Capability, pathCapabilities } from '../claims/capability.ts';
+import { CAP_EXCERPT, type CapEvidence, type Capability, PATH_CAPS, pathCapabilities } from '../claims/capability.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 
@@ -16,7 +16,7 @@ export const PAYLOAD_BUDGET = 5_000_000;
  */
 export function markMention(caps: CapEvidence[], changesFiles: boolean): CapEvidence[] {
   if (changesFiles || caps.some((c) => c.cap === 'exec')) return caps;
-  return caps.map((c) => (c.cap === 'persistence' ? { ...c, mention: true } : c));
+  return caps.map((c) => (PATH_CAPS.has(c.cap) ? { ...c, mention: true } : c));
 }
 
 /** Total characters of strings checked for credential and persistence paths per file (T-B5). */
@@ -112,7 +112,7 @@ export class HitCollector {
 
   /** A string value fixed in code (or decoded from it) that names a credential store or a persistence point. */
   strings(value: string, line?: number): void {
-    if (value === '' || (this.caps.has('secrets') && this.caps.has('persistence'))) return;
+    if (value === '' || (this.caps.has('secrets') && this.caps.has('persistence') && this.caps.has('mcp-config'))) return;
     if (this.stringBudget <= 0) {
       // Past the budget the rest of the strings are not checked: reported, never silently skipped.
       this.add(this.issues.undecodable, line);
