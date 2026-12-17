@@ -15,6 +15,9 @@ Two ideas set it apart:
 > Static analysis can miss code that is heavily obfuscated, downloaded later or triggered only in certain
 > environments. Treat the result as one input to your decision, not as approval.
 
+In December 2026 we scanned 666 new and popular MCP servers and agent skills with it. What we found, and the
+false alarms we fixed: [scan report](docs/scan-report-2026-12.md).
+
 ## How it works
 
 - **Nothing is executed, installed or imported.** JavaScript and TypeScript are parsed with `@babel/parser`;
