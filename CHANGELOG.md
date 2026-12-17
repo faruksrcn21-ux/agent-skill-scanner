@@ -6,6 +6,13 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Changed
 
+- Environment copies (T-E15): MCP clients copy the environment for the programs they start, with
+  `Object.fromEntries(Object.entries(process.env).filter(...))` or a `for (const [k, v] of Object.entries(process.env))`
+  loop that fills an object. That counted as dumping every variable. It is no evidence now when every callback and
+  statement only reads the entries (string methods, constants, comparisons) and the loop only fills objects; the copy
+  is still the whole environment, so serializing, printing or sending it is. Of 7 scanned packages with this
+  pattern, 4 lose the finding and 2 of them move from BLOCK to REVIEW.
+
 - `js.obfuscated-name` (T-E1): a member of a sensitive module reached by a computed name was flagged even when the
   name was an index or a member of data, as bundled code does with `process.argv[1]`, `env[REGION_ENV_NAME]`,
   `workerData?.[FLAG]` or `request.headers[H]`. A computed member now hides an API only when it names a sensitive API

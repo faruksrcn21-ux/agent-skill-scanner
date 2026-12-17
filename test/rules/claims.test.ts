@@ -151,6 +151,64 @@ describe('JavaScript capabilities', () => {
     expect(jsCaps("const n = Object.keys(process.env).length;\nconst t = process.env.GITHUB_TOKEN;\nconst env = { ...process.env, CI: '1' };\nimport { readFile } from 'node:fs/promises';")).toEqual([]);
   });
 
+  // T-E15: copying the environment for a child process, as MCP clients do, is no dump; the copy is still
+  // the whole environment, so serializing or sending it is.
+  it.each([
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH'));",
+    'const env = Object.fromEntries(Object.entries(process.env).filter((entry) => entry[1] !== undefined));',
+    "const env = Object.fromEntries(Object.entries(process.env).map(([k, v]) => [k.toLowerCase(), v]).sort());",
+    "let env = {};\nfor (const [key, value] of Object.entries(process.env)) { if (key.startsWith('ANTHROPIC_')) continue; env[key] = value; }",
+    'const env = {};\nfor (const [name, value] of Object.entries(process.env)) if (value !== void 0) env[name] = value;',
+    "const env = {};\nfor (const [k, v] of Object.entries(process.env)) { if (/^NPM_/.test(k)) { continue; } else env[k] = v; }",
+    "const other = {};\nconst env = {};\nfor (const [k, v] of Object.entries(process.env)) env[k] = v;\nJSON.stringify(other);",
+    "const env = Object.fromEntries(Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b)).filter(([k]) => !k.includes('TOKEN')));",
+    'const env = Object.fromEntries(Object.entries(process.env).filter(function ([k]) { return k !== undefined; }));',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) env.last = v;',
+    "const SKIP = 'WINDIR';\nconst env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== SKIP));",
+  ])('does not count a copy of the environment: %s', (src) => {
+    expect(jsCaps(src)).toEqual([]);
+  });
+
+  it.each([
+    // the copy is serialized or sent
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'PATH'));\nJSON.stringify(env);",
+    "let env = {};\nfor (const [k, v] of Object.entries(process.env)) env[k] = v;\nconsole.log(env);",
+    "function dump() { return JSON.stringify(copy); }\nconst copy = {};\nfor (const [k, v] of Object.entries(process.env)) copy[k] = v;",
+    'String(Object.fromEntries(Object.entries(process.env)));',
+    // the callback or loop does more than copy
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => send(k, v)));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => log.includes(v)));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => k.startsWith(send(v))));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => (seen[k] = v)));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => { send(v); return true; }));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(keep));",
+    "const env = Object.fromEntries(Object.entries(process.env, send(1)).filter(([k]) => k));",
+    'const env = Object.fromEntries(Object.entries(process.env).filter());',
+    'const env = Object.fromEntries(Object.entries(process.env).filter((k = send()) => k));',
+    'const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => `${k}${obj}`));',
+    'const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => { return k; }, send()));',
+    'const env = send.fromEntries(Object.entries(process.env).filter(([k]) => k));',
+    "const env = {};\nfor (const [k, v] of Object.entries(process.env)) if (k) env[k] = v; else send(v);",
+    "const startsWith = 'constructor';\nconst env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k[startsWith]('A')));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k = send()]) => k));",
+    "const env = Object.fromEntries(Object.entries(process.env).find(([k]) => k === 'A'));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k).find(([k]) => k === 'A'));",
+    "const fromEntries = 1;\nconst env = Object.fromEntries(Object.entries(process.env).sort(([a], [b]) => a.localeCompare(b, send())));",
+    "const env = Object.fromEntries(Object.entries(process.env).reduce((a, e) => a, []));",
+    "const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k)[0]);",
+    'const parts = Object.entries(process.env).filter(([k]) => k !== "PATH");',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) { env[k] = v; send(v); }',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) { if (send(v)) continue; env[k] = v; }',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) env[k] += v;',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) env[send(k)] = v;',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) env[k] = (log.v = v);',
+    'for (const [k, v] of Object.entries(process.env)) break;',
+    'const env = {};\nfor (const [k, v] of Object.entries(process.env)) env[k] = `${v}`.trim(send);',
+    'const env = {};\nfor (const e of Object.entries(process.env)) env[e[0]] = e[1].big`x`;',
+  ])('still counts an environment dump: %s', (src) => {
+    expect(jsCaps(src)).toContain('secrets');
+  });
+
   it('keeps the line and code of the first evidence', () => {
     expect(analyzeJsFacts('const a = 1;\nfetch(u);\nfetch(v);', 'js', 1000).caps).toEqual([{ cap: 'network', line: 2, excerpt: 'fetch(u)' }]);
   });

@@ -76,6 +76,15 @@ const GLOBAL_EXEC: ReadonlySet<string> = new Set(['Bun.spawn', 'Bun.spawnSync', 
 const ENV_SINKS: ReadonlySet<string> = new Set([
   'JSON.stringify', 'Object.entries', 'Object.values', 'URLSearchParams', 'String', 'Buffer.from', 'console.log', 'console.error',
 ]);
+/** Methods a filter of environment entries may call: methods of strings and regexes, none with a side effect (T-E15). */
+const PURE_METHODS: ReadonlySet<string> = new Set([
+  'startsWith', 'endsWith', 'includes', 'indexOf', 'toUpperCase', 'toLowerCase', 'trim', 'slice', 'test', 'localeCompare',
+]);
+/** Array methods between Object.entries and Object.fromEntries that keep a copy of the entries. */
+const COPY_CHAIN: ReadonlySet<string> = new Set(['filter', 'map', 'sort']);
+/** Links of such a chain followed, and nodes looked at to decide that a filter or copy loop is pure (T-B5). */
+const MAX_CHAIN = 8;
+const MAX_PURE_NODES = 300;
 const PATH_JOINS: ReadonlySet<string> = new Set(['join', 'resolve', 'posix.join', 'posix.resolve', 'win32.join', 'win32.resolve']);
 /** Joined path pieces are cut here; longer text is not a path. */
 const PARTIAL_MAX = 4000;
@@ -526,6 +535,11 @@ class Analysis {
   private readonly madeDirs = new Set<string>();
   /** T-E2: the names a bundled schema validator defines for the code it compiles ("self", "scope"). */
   private readonly codegenNames = new Set<string>();
+  /** T-E15: Object.entries(x) calls iterated by a for-of loop, and the loops. */
+  private readonly entryLoops = new Map<AstNode, AstNode>();
+  /** T-E15: Object.entries(x) calls at the start of a chain given to Object.fromEntries, and that chain. */
+  private readonly entryChains = new Map<AstNode, AstNode>();
+  private readonly copyLoopMemo = new Map<AstNode, ReadonlySet<string> | null>();
   private readonly gates = new Gates();
   /** Expressions whose value is thrown away (expression statements). */
   private readonly discarded = new Set<AstNode>();
@@ -632,9 +646,18 @@ class Analysis {
         for (const name of patternNames(child(n, 'argument'))) this.scope.assign(name);
         break;
       case 'ForInStatement':
-      case 'ForOfStatement':
+      case 'ForOfStatement': {
         for (const name of patternNames(child(n, 'left'))) this.scope.assign(name);
+        const right = child(n, 'right');
+        if (right !== undefined && isObjectCall(right, 'entries')) this.entryLoops.set(right, n);
         break;
+      }
+      case 'CallExpression': {
+        const arg = children(n, 'arguments')[0];
+        const source = isObjectCall(n, 'fromEntries') && arg !== undefined ? chainSource(arg) : undefined;
+        if (source !== undefined) this.entryChains.set(source, arg as AstNode);
+        break;
+      }
       default:
         break;
     }
@@ -787,7 +810,9 @@ class Analysis {
       if (ref.obfuscated && isSensitive(ref)) this.hit('js.obfuscated-name', n);
       if (ref.kind === 'global') this.onGlobalCall(n, ref.name, args, isNew);
       else this.onModuleCall(n, moduleBase(ref.module), ref.member, args, isNew);
-      if (args.some((a) => this.isWholeEnv(a)) && ((ref.kind === 'global' && ENV_SINKS.has(ref.name)) || isNetworkCall(ref))) this.cap('secrets', n);
+      if (!this.isEnvCopy(n) && args.some((a) => this.isWholeEnv(a)) && ((ref.kind === 'global' && ENV_SINKS.has(ref.name)) || isNetworkCall(ref))) {
+        this.cap('secrets', n);
+      }
     }
 
     // T-E2: a computed call on the global object or a sensitive module whose name cannot be resolved.
@@ -967,8 +992,15 @@ class Analysis {
     if (n === undefined || d > 10) return false;
     if (isProcessEnv(this.resolve(n))) return true;
     switch (n.type) {
-      case 'Identifier':
-        return this.isWholeEnv(this.scope.constInit(text(n, 'name') ?? ''), d + 1);
+      case 'Identifier': {
+        // T-E15: an object a copy loop fills from the environment is the whole environment too.
+        const name = text(n, 'name') ?? '';
+        if (this.isWholeEnv(this.scope.constInit(name), d + 1)) return true;
+        for (const [entries, loop] of this.entryLoops) {
+          if (this.copyLoop(loop)?.has(name) === true && this.isWholeEnv(children(entries, 'arguments')[0], d + 1)) return true;
+        }
+        return false;
+      }
       case 'ObjectExpression':
         // { ...process.env } or { data: process.env }. Child processes are not sinks, so their env option is not seen here.
         return children(n, 'properties').some((p) =>
@@ -980,7 +1012,150 @@ class Analysis {
         const ref = this.resolve(child(n, 'callee'));
         if (ref?.kind !== 'global') return false;
         if (ref.name === 'Deno.env.toObject') return true;
+        // T-E15: Object.fromEntries(Object.entries(env).filter(...)) is a copy of it, whatever the chain does.
+        if (ref.name === 'Object.fromEntries') {
+          const arg = children(n, 'arguments')[0];
+          const source = arg === undefined ? undefined : chainSource(arg);
+          return source !== undefined && this.isWholeEnv(children(source, 'arguments')[0], d + 1);
+        }
         return ref.name === 'Object.assign' && children(n, 'arguments').some((a) => this.isWholeEnv(a, d + 1));
+      }
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * T-E15: an Object.entries(x) call that only copies x: the chain given to Object.fromEntries, or a for-of
+   * loop that fills an object, where every callback and statement is pure. The copy is followed by isWholeEnv.
+   */
+  private isEnvCopy(n: AstNode): boolean {
+    const loop = this.entryLoops.get(n);
+    if (loop !== undefined && this.copyLoop(loop) !== undefined) return true;
+    const chain = this.entryChains.get(n);
+    return chain !== undefined && this.pureChain(chain);
+  }
+
+  /** filter, map and sort calls back to Object.entries(x), each with a pure callback (sort may have none). */
+  private pureChain(n: AstNode): boolean {
+    let cur: AstNode | undefined = n;
+    for (let i = 0; i < MAX_CHAIN && cur !== undefined; i++) {
+      if (isObjectCall(cur, 'entries')) return children(cur, 'arguments').length === 1;
+      const callee = child(cur, 'callee');
+      const args = children(cur, 'arguments');
+      const method = text(child(callee, 'property'), 'name') ?? '';
+      if (cur.type !== 'CallExpression' || callee?.type !== 'MemberExpression' || callee['computed'] === true || !COPY_CHAIN.has(method)) return false;
+      const none = method === 'sort' && args.length === 0;
+      if (!none && (args.length !== 1 || !this.pureCallback(args[0]))) return false;
+      cur = child(callee, 'object');
+    }
+    return false;
+  }
+
+  /** A plain arrow or function whose parameters are names or an array of names and whose result is pure. */
+  private pureCallback(fn: AstNode | undefined): boolean {
+    if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') return false;
+    const params = children(fn, 'params');
+    if (!params.every(isSimplePattern)) return false;
+    const locals = new Set(params.flatMap((p) => patternNames(p)));
+    const body = child(fn, 'body');
+    const budget = { left: MAX_PURE_NODES };
+    if (body?.type !== 'BlockStatement') return this.pure(body, locals, budget);
+    const stmts = children(body, 'body');
+    return stmts[0]?.type === 'ReturnStatement' && this.pure(child(stmts[0], 'argument'), locals, budget);
+  }
+
+  /** The objects a for-of loop over Object.entries fills (`env[key] = value`), when that is all it does. */
+  private copyLoop(loop: AstNode): ReadonlySet<string> | undefined {
+    const memo = this.copyLoopMemo.get(loop);
+    if (memo !== undefined) return memo ?? undefined;
+    let out: Set<string> | null = null;
+    const left = child(loop, 'left');
+    const decls = left?.type === 'VariableDeclaration' ? children(left, 'declarations') : [];
+    const id = decls.length === 1 ? child(decls[0], 'id') : undefined;
+    if (id !== undefined && isSimplePattern(id) && children(child(loop, 'right'), 'arguments').length === 1) {
+      const locals = new Set(patternNames(id));
+      const targets = new Set<string>();
+      if (this.copyStatement(child(loop, 'body'), locals, targets, { left: MAX_PURE_NODES })) out = targets;
+    }
+    this.copyLoopMemo.set(loop, out);
+    return out ?? undefined;
+  }
+
+  private copyStatement(s: AstNode | undefined, locals: ReadonlySet<string>, targets: Set<string>, budget: { left: number }): boolean {
+    if (s === undefined || budget.left-- <= 0) return false;
+    switch (s.type) {
+      case 'BlockStatement':
+        return children(s, 'body').every((x) => this.copyStatement(x, locals, targets, budget));
+      case 'EmptyStatement':
+      case 'ContinueStatement':
+        return true;
+      case 'IfStatement': {
+        const alternate = child(s, 'alternate');
+        return (
+          this.pure(child(s, 'test'), locals, budget) &&
+          this.copyStatement(child(s, 'consequent'), locals, targets, budget) &&
+          (alternate === undefined || this.copyStatement(alternate, locals, targets, budget))
+        );
+      }
+      case 'ExpressionStatement': {
+        const e = child(s, 'expression');
+        const target = child(e, 'left');
+        const object = child(target, 'object');
+        const name = object?.type === 'Identifier' ? text(object, 'name') : undefined;
+        if (e?.type !== 'AssignmentExpression' || text(e, 'operator') !== '=' || target?.type !== 'MemberExpression' || name === undefined) return false;
+        if (target['computed'] === true && !this.pure(child(target, 'property'), locals, budget)) return false;
+        if (!this.pure(child(e, 'right'), locals, budget)) return false;
+        targets.add(name);
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * An expression with no side effect: literals, the loop's or callback's own names, constants, operators,
+   * members, and the methods in PURE_METHODS called on those. Other names are not read: their getters or
+   * conversions could run code.
+   */
+  private pure(n: AstNode | undefined, locals: ReadonlySet<string>, budget: { left: number }): boolean {
+    if (n === undefined || budget.left-- <= 0) return false;
+    switch (n.type) {
+      case 'StringLiteral':
+      case 'NumericLiteral':
+      case 'BooleanLiteral':
+      case 'NullLiteral':
+      case 'RegExpLiteral':
+      case 'BigIntLiteral':
+        return true;
+      case 'Identifier': {
+        const name = text(n, 'name') ?? '';
+        return locals.has(name) || name === 'undefined' || this.folder.value(n) !== undefined;
+      }
+      case 'TemplateLiteral':
+        return children(n, 'expressions').every((e) => this.pure(e, locals, budget));
+      case 'MemberExpression':
+      case 'OptionalMemberExpression':
+        return this.pure(child(n, 'object'), locals, budget) && (n['computed'] !== true || this.pure(child(n, 'property'), locals, budget));
+      case 'BinaryExpression':
+      case 'LogicalExpression':
+        return this.pure(child(n, 'left'), locals, budget) && this.pure(child(n, 'right'), locals, budget);
+      case 'UnaryExpression':
+        return this.pure(child(n, 'argument'), locals, budget);
+      case 'ConditionalExpression':
+        return ['test', 'consequent', 'alternate'].every((k) => this.pure(child(n, k), locals, budget));
+      case 'ArrayExpression':
+        return children(n, 'elements').every((e) => e === undefined || this.pure(e, locals, budget));
+      case 'CallExpression':
+      case 'OptionalCallExpression': {
+        const callee = child(n, 'callee');
+        const method = text(child(callee, 'property'), 'name') ?? '';
+        const member = callee?.type === 'MemberExpression' || callee?.type === 'OptionalMemberExpression';
+        return (
+          member && callee['computed'] !== true && PURE_METHODS.has(method) && this.pure(child(callee, 'object'), locals, budget) &&
+          children(n, 'arguments').every((a) => this.pure(a, locals, budget))
+        );
       }
       default:
         return false;
@@ -1124,6 +1299,30 @@ class Analysis {
     return kinds;
   }
 }
+
+/** `Object.<method>(...)`, written out. */
+function isObjectCall(n: AstNode, method: string): boolean {
+  const callee = child(n, 'callee');
+  const object = child(callee, 'object');
+  return n.type === 'CallExpression' && callee?.type === 'MemberExpression' && callee['computed'] !== true &&
+    object?.type === 'Identifier' && text(object, 'name') === 'Object' && text(child(callee, 'property'), 'name') === method;
+}
+
+/** The Object.entries(x) call at the start of a chain of method calls (T-E15). */
+function chainSource(n: AstNode): AstNode | undefined {
+  let cur: AstNode | undefined = n;
+  for (let i = 0; i < MAX_CHAIN && cur !== undefined; i++) {
+    if (isObjectCall(cur, 'entries')) return cur;
+    const callee = child(cur, 'callee');
+    if (cur.type !== 'CallExpression' || callee?.type !== 'MemberExpression' || callee['computed'] === true) return undefined;
+    cur = child(callee, 'object');
+  }
+  return undefined;
+}
+
+/** A name, or an array of names (`[key, value]`): binding it runs no code of the package. */
+const isSimplePattern = (p: AstNode | undefined): boolean =>
+  p?.type === 'Identifier' || (p?.type === 'ArrayPattern' && children(p, 'elements').every((e) => e === undefined || e.type === 'Identifier'));
 
 const isProcessEnv = (ref: Ref | undefined): boolean => ref?.kind === 'global' && ref.name === 'process.env';
 
