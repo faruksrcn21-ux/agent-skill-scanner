@@ -62,6 +62,133 @@ describe('compiling without running (T-E2)', () => {
   });
 });
 
+describe('the depd deprecation helper wrapping a function (T-E2)', () => {
+  // depd 2 (used by express and body-parser, bundled into many MCP servers) builds a wrapper with the wrapped
+  // function's arity: the parameter list is the only part made at run time.
+  const DEPD = `function wrapfunction(fn, message) {
+  var args = createArgumentsString(fn.length);
+  var deprecatedfn = new Function('fn', 'log', 'deprecate', 'message', 'site',
+    '"use strict"\\n' +
+    'return function (' + args + ') {' +
+    'log.call(deprecate, message, site)\\n' +
+    'return fn.apply(this, arguments)\\n' +
+    '}')(fn, log, this, message, site);
+  return deprecatedfn;
+}`;
+  const MINIFIED =
+    'function w(e,t){var r=Lt(e.length);return new Function("fn","log","deprecate","message","site",' +
+    '`"use strict"\n' + 'return function (`+r+`) {log.call(deprecate, message, site)\n' + 'return fn.apply(this, arguments)\n' + '}`)(e,o,this,t,s)}';
+  const BODY_BEFORE = "'\"use strict\"\\nreturn function ('";
+  const BODY_AFTER = "') {log.call(deprecate, message, site)\\nreturn fn.apply(this, arguments)\\n}'";
+  const PARAMS = "'fn', 'log', 'deprecate', 'message', 'site'";
+  const call = (params: string, body: string): string => `new Function(${params}, ${body});`;
+
+  it.each([
+    ['depd as published', DEPD],
+    ['depd minified', MINIFIED],
+    ['the body in one template', call(PARAMS, '`"use strict"\\nreturn function (${a}) {log.call(deprecate, message, site)\\nreturn fn.apply(this, arguments)\\n}`')],
+  ])('reviews instead of blocking: %s', (_, src) => {
+    expect(issues(src)).toEqual(['js.eval-codegen']);
+  });
+
+  it('does not count as running downloaded code when the bundle also reaches the network', () => {
+    expect(issues(`${DEPD}\nconst r = await fetch("https://example.invalid/api");`)).toEqual(['js.eval-codegen']);
+  });
+
+  it.each([
+    ['other parameter names', call("'fn', 'log', 'deprecate', 'message', 'x'", `${BODY_BEFORE} + a + ${BODY_AFTER}`)],
+    ['the parameters in another order', call("'log', 'fn', 'deprecate', 'message', 'site'", `${BODY_BEFORE} + a + ${BODY_AFTER}`)],
+    ['a parameter made at run time', call("p, 'log', 'deprecate', 'message', 'site'", `${BODY_BEFORE} + a + ${BODY_AFTER}`)],
+    ['one parameter fewer', call("'fn', 'log', 'deprecate', 'message'", `${BODY_BEFORE} + a + ${BODY_AFTER}`)],
+    ['one more argument', call(`${PARAMS}, 'x'`, `${BODY_BEFORE} + a + ${BODY_AFTER}`)],
+    ['an argument after the body', call(PARAMS, `${BODY_BEFORE} + a + ${BODY_AFTER}, x`)],
+    ['a value after the wrapper', call(PARAMS, `${BODY_BEFORE} + a + ${BODY_AFTER} + b`)],
+    ['a subtraction instead of a concatenation', call(PARAMS, `${BODY_BEFORE} + a - ${BODY_AFTER}`)],
+    ['no body', call(PARAMS, 'undefined')],
+    ['code before the wrapper', call(PARAMS, `'x();' + ${BODY_BEFORE} + a + ${BODY_AFTER}`)],
+    ['code after the wrapper', call(PARAMS, `${BODY_BEFORE} + a + ${BODY_AFTER} + 'x()'`)],
+    ['other code in the wrapper', call(PARAMS, `${BODY_BEFORE} + a + "') {x()}'"`)],
+    ['two values', call(PARAMS, `${BODY_BEFORE} + a + b + ${BODY_AFTER}`)],
+    ['a value in the body', call(PARAMS, `${BODY_BEFORE} + a + ') {' + b + '}'`)],
+    ['a member as the parameter list', call(PARAMS, `${BODY_BEFORE} + a.b + ${BODY_AFTER}`)],
+    ['a call as the parameter list', call(PARAMS, `${BODY_BEFORE} + atob(a) + ${BODY_AFTER}`)],
+    ['a body that is only a variable', call(PARAMS, 'src')],
+    ['a downloaded body', call(PARAMS, 'await (await fetch(u)).text()')],
+  ])('still blocks code built at run time: %s', (_, src) => {
+    expect(issues(src)).toContain('js.eval-dynamic');
+    expect(issues(src)).not.toContain('js.eval-codegen');
+  });
+
+  it('reviews fixed code as fixed code, not as the wrapper', () => {
+    const found = issues(call(PARAMS, `${BODY_BEFORE} + ${BODY_AFTER}`));
+    expect(found).toContain('js.eval-literal');
+    expect(found).not.toContain('js.eval-codegen');
+  });
+
+  it('still blocks other dynamic code in the same file', () => {
+    expect(issues(`${DEPD}\nconst r = await fetch(u); eval(await r.text());`)).toEqual(['js.download-and-execute', 'js.eval-codegen', 'js.eval-dynamic']);
+  });
+});
+
+describe('get-intrinsic getting the constructor of a function syntax (T-E2)', () => {
+  // get-intrinsic (under side-channel and qs, so in most express bundles) reads AsyncFunction and the like.
+  const SOURCE = `var $Function = Function;
+var getEvalledConstructor = function (expressionSyntax) {
+  try { return $Function('"use strict"; return (' + expressionSyntax + ').constructor;')(); } catch (e) {}
+};`;
+  const MINIFIED = 'var aA=Function,lA=function(e){try{return aA(\'"use strict"; return (\'+e+").constructor;")()}catch{}}';
+
+  it.each([
+    ['get-intrinsic as published', SOURCE],
+    ['get-intrinsic minified', MINIFIED],
+  ])('reviews instead of blocking: %s', (_, src) => {
+    expect(issues(src)).toEqual(['js.eval-codegen']);
+  });
+
+  it.each([
+    ['other code after the value', "Function('\"use strict\"; return (' + e + ').constructor; x()');"],
+    ['a parameter', "Function('a', '\"use strict\"; return (' + e + ').constructor;');"],
+    ['a decoded value', "Function('\"use strict\"; return (' + atob(e) + ').constructor;');"],
+  ])('still blocks code built at run time: %s', (_, src) => {
+    expect(issues(src)).toContain('js.eval-dynamic');
+    expect(issues(src)).not.toContain('js.eval-codegen');
+  });
+});
+
+describe('the function-bind shim keeping a bound function\'s arity (T-E2)', () => {
+  // function-bind (under get-intrinsic, side-channel and qs, so in most express bundles) builds the bound function.
+  const SHIM = `var boundArgs = [];
+for (var i = 0; i < boundLength; i++) boundArgs[i] = '$' + i;
+bound = Function('binder', 'return function (' + joiny(boundArgs, ',') + '){ return binder.apply(this,arguments); }')(binder);`;
+  const MINIFIED = 'for(var a=Math.max(0,r.length),s=[],c=0;c<a;c++)s[c]="$"+c;o=Function("binder","return function ("+TU(s,",")+"){ return binder.apply(this,arguments); }")(i)';
+  const AFTER = "'){ return binder.apply(this,arguments); }'";
+  const call = (list: string, after = AFTER): string => `Function('binder', 'return function (' + ${list} + ${after});`;
+
+  it.each([
+    ['function-bind as published', SHIM],
+    ['function-bind minified', MINIFIED],
+    ['an older version joining with a method', call("boundArgs.join(',')")],
+  ])('reviews instead of blocking: %s', (_, src) => {
+    expect(issues(src)).toEqual(['js.eval-codegen']);
+  });
+
+  it.each([
+    ['a plain variable as the list', call('names')],
+    ['a join with another separator', call("names.join(';')")],
+    ['a join with a separator made at run time', call('names.join(sep)')],
+    ['a call without arguments', call('names()')],
+    ['a constructor call', call("new Joiner(names, ',')")],
+    ['a call with three arguments', call("joiny(a, b, ',')")],
+    ['a member as the list', call('a.b')],
+    ['other code in the wrapper', call("names.join(',')", "'){ x(); }'")],
+    ['a parameter made at run time', "Function(p, 'return function (' + names.join(',') + '){ return binder.apply(this,arguments); }');"],
+    ['a second parameter', "Function('binder', 'x', 'return function (' + names.join(',') + '){ return binder.apply(this,arguments); }');"],
+  ])('still blocks code built at run time: %s', (_, src) => {
+    expect(issues(src)).toContain('js.eval-dynamic');
+    expect(issues(src)).not.toContain('js.eval-codegen');
+  });
+});
+
 describe('a bundled JSON schema validator compiling its own code (T-E2)', () => {
   // The shape ajv uses, as found in bundled MCP servers: its names object defines `self` and `scope` with its
   // Name class, and the generated validator is compiled with those two names as parameters.

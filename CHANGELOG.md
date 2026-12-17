@@ -2,6 +2,18 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Unreleased
+
+### Changed
+
+- Arity wrappers from express's dependencies (T-E2): depd (`new Function('fn', 'log', 'deprecate', 'message', 'site',
+  ...)`), function-bind (`Function('binder', 'return function (' + names.join(',') + ...)`) and get-intrinsic
+  (`Function('"use strict"; return (' + syntax + ').constructor;')`) compile code from one part made at run time.
+  Bundled into an MCP server with express, they blocked it as dynamic code, and as running downloaded code once the
+  server also reached the network. Only their exact text, with that part made the way the library makes it (a
+  plain variable, or a join with ","), is now the review `js.eval-codegen`, like the ajv validator. Anyone can copy
+  the shape, so it stays a review. @notionhq/notion-mcp-server moves from BLOCK to REVIEW.
+
 ## 0.2.4 — 2026-12-17
 
 ### Fixed

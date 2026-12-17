@@ -93,6 +93,28 @@ const PURE_METHODS: ReadonlySet<string> = new Set([
 const COPY_CHAIN: ReadonlySet<string> = new Set(['filter', 'map', 'sort']);
 /** Links of such a chain followed, and nodes looked at to decide that a filter or copy loop is pure (T-B5). */
 const MAX_CHAIN = 8;
+/**
+ * T-E2: wrappers that libraries bundled with express compile to keep a function's arity: the parameters, the
+ * fixed text around the one part made at run time, and what that part must be. depd (deprecation warnings) puts a
+ * plain variable in the parameter list; function-bind (the Function.prototype.bind shim) joins its argument names
+ * with ","; get-intrinsic gets the constructor of a function syntax (async, generator) given as a variable.
+ */
+interface KnownWrapper {
+  readonly params: readonly string[];
+  readonly before: string;
+  readonly after: string;
+  readonly list: 'variable' | 'join';
+}
+const KNOWN_WRAPPERS: readonly KnownWrapper[] = [
+  {
+    params: ['fn', 'log', 'deprecate', 'message', 'site'],
+    before: '"use strict"\nreturn function (',
+    after: ') {log.call(deprecate, message, site)\nreturn fn.apply(this, arguments)\n}',
+    list: 'variable',
+  },
+  { params: ['binder'], before: 'return function (', after: '){ return binder.apply(this,arguments); }', list: 'join' },
+  { params: [], before: '"use strict"; return (', after: ').constructor;', list: 'variable' },
+];
 const MAX_PURE_NODES = 300;
 const PATH_JOINS: ReadonlySet<string> = new Set(['join', 'resolve', 'posix.join', 'posix.resolve', 'win32.join', 'win32.resolve']);
 /** Joined path pieces are cut here; longer text is not a path. */
@@ -845,7 +867,7 @@ class Analysis {
   private onGlobalCall(n: AstNode, name: string, args: readonly (AstNode | undefined)[], isNew: boolean): void {
     if (name === 'eval') this.evalSink(n, args.slice(0, 1));
     else if (name === 'Function') {
-      if (this.isValidatorCodegen(args)) this.hit('js.eval-codegen', n);
+      if (this.isValidatorCodegen(args) || this.isKnownWrapper(args)) this.hit('js.eval-codegen', n);
       else this.evalSink(n, args);
     }
     else if (TIMERS.has(name)) this.timerSink(n, args[0]);
@@ -918,6 +940,69 @@ class Analysis {
     const self = this.templateMember(args[0]);
     const scope = this.templateMember(args[1]);
     return self?.name === 'self' && scope?.name === 'scope' && self.object === scope.object;
+  }
+
+  /**
+   * T-E2: Function(...params, before + list + after), one of KNOWN_WRAPPERS, such as depd's
+   * new Function('fn', 'log', 'deprecate', 'message', 'site', '"use strict"\nreturn function (' + args + ') {...}').
+   * Only the exact text counts, with the parameter list made the way the library makes it. Like the validator, it
+   * stays a review: the list is made at run time, and anyone can copy the shape.
+   */
+  private isKnownWrapper(args: readonly (AstNode | undefined)[]): boolean {
+    return KNOWN_WRAPPERS.some((w) => {
+      if (args.length !== w.params.length + 1) return false;
+      if (!w.params.every((p, i) => this.folder.value(args[i])?.v === p)) return false;
+      const parts = this.concatParts(args[w.params.length]);
+      const list = parts?.[1];
+      return parts?.length === 3 && parts[0] === w.before && parts[2] === w.after && typeof list !== 'string' && this.isWrapperList(list, w.list);
+    });
+  }
+
+  /** depd: a plain variable. function-bind: a call whose last argument is ",", as names.join(",") or join(names, ","). */
+  private isWrapperList(n: AstNode | undefined, kind: KnownWrapper['list']): boolean {
+    if (kind === 'variable') return n?.type === 'Identifier';
+    if (n?.type !== 'CallExpression') return false;
+    const args = children(n, 'arguments');
+    return args.length <= 2 && this.folder.value(args[args.length - 1])?.v === ',';
+  }
+
+  /**
+   * A string built with + and template literals, as its pieces: fixed text (adjacent pieces joined) and the
+   * expressions whose value is not fixed. Linear in the size of the expression.
+   */
+  private concatParts(n: AstNode | undefined): (string | AstNode)[] | undefined {
+    const out: (string | AstNode)[] = [];
+    const add = (piece: string | AstNode): void => {
+      const last = out.length - 1;
+      if (typeof piece === 'string' && typeof out[last] === 'string') out[last] += piece;
+      else out.push(piece);
+    };
+    const stack: (string | AstNode | undefined)[] = [n];
+    while (stack.length > 0) {
+      const e = stack.pop();
+      if (e === undefined) return undefined;
+      if (typeof e === 'string') {
+        add(e);
+        continue;
+      }
+      const c = this.folder.value(e);
+      if (typeof c?.v === 'string') add(c.v);
+      else if (e.type === 'BinaryExpression' && text(e, 'operator') === '+') {
+        const left = child(e, 'left');
+        const right = child(e, 'right');
+        if (left === undefined || right === undefined) return undefined;
+        stack.push(right, left);
+      } else if (e.type === 'TemplateLiteral') {
+        const quasis = children(e, 'quasis');
+        const expressions = children(e, 'expressions');
+        // Untagged templates always have cooked text, and one expression between each two pieces.
+        for (let i = quasis.length - 1; i >= 0; i--) {
+          stack.push(String((quasis[i]?.['value'] as { cooked?: unknown } | undefined)?.cooked));
+          if (i > 0) stack.push(expressions[i - 1]);
+        }
+      } else add(e);
+    }
+    return out;
   }
 
   /** `${object.name}` alone in a template literal: the member's name and the object's source text. */
