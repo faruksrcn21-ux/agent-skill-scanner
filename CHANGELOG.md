@@ -21,6 +21,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   `text.ignore-embedded`. A word before the place that points at the agent's rules (sistem, önceki, yukarıdaki,
   kendi, senin ...) and every other form still block. Arabic needed no change: its pattern only matches previous or
   original instructions.
+- Sensitive names behind a constant (T-E1): `var FS_MODULE = "node:fs/promises"; import(FS_MODULE)` (a way to keep a
+  bundler away) or `const k = "writeFile"; fs[k](...)` blocked as `js.obfuscated-name`, though the name is in the file
+  in clear text and the analysis resolves it. A name given by constants that only hold a plain literal (through
+  aliases and TypeScript casts) is now the new review `js.aliased-name`. A name built from pieces, decoded, read from
+  an array or object, or a template with values still blocks. What the code does with the name is analyzed as
+  before.
 
 ## 0.2.4 — 2026-12-17
 

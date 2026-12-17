@@ -49,6 +49,7 @@ export const RULE_ISSUES = {
   'js.dynamic-import': ['T-E2', 'review', 'Loads a module whose name is not known statically.'],
   'js.dynamic-member-call': ['T-E2', 'review', 'Calls a function whose name is computed at run time.'],
   'js.obfuscated-name': ['T-E1', 'block', 'Builds the name of a sensitive API or module from pieces to hide it.'],
+  'js.aliased-name': ['T-E1', 'review', 'Names a sensitive API or module through a constant instead of at the call; check what the constant holds.'],
   'js.hidden-payload': ['T-E1', 'block', 'Encoded data decodes to commands, code or URLs.'],
   'js.undecodable-obfuscation': ['T-E1', 'review', 'Builds strings from character codes or encodings that cannot be resolved statically.'],
   'js.download-and-execute': ['T-E5', 'block', 'Code both reaches the network and executes processes or dynamic code (staged loading).'],

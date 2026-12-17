@@ -285,7 +285,6 @@ describe('obfuscated names (T-E1)', () => {
   // sensitive API name, at any depth; an index or a deeper data member is not an API name.
   it.each([
     "const fs = require('fs'); const m = 'read' + 'FileSync'; fs[m]('x')",
-    "import fs from 'node:fs'; const k = 'writeFile'; fs[k]('x', 'y')",
     "import process from 'node:process'; process['bind' + 'ing']('fs')",
     "import process from 'node:process'; process.mainModule['req' + 'uire']('child_process')",
     "const p = require('process'); const n = 'dl' + 'open'; p.foo[n]('x')",
@@ -315,6 +314,64 @@ describe('obfuscated names (T-E1)', () => {
     "const fs = require('fs'); fs[12]",
     "const fs = require('fs'); const k = 'mode'; fs.constants[k]",
   ])('does not flag an index or a data member: %s', (src) => {
+    expect(issues(src)).not.toContain('js.obfuscated-name');
+  });
+});
+
+describe('sensitive names behind a constant (T-E1)', () => {
+  // A constant that holds a plain literal names the API in clear text, and the analysis still resolves it: a
+  // review, not a block. Bundles do it to keep a bundler away (import(FS_MODULE)) or for env keys.
+  it.each([
+    "import fs from 'node:fs'; const k = 'writeFile'; fs[k]('x', 'y')",
+    "import fs from 'node:fs'; const k = 'writeFile'; const w = fs[k];",
+    "var FS_MODULE = 'node:fs/promises'; await import(/* webpackIgnore: true */ FS_MODULE)",
+    "const CP = 'child_process'; require(CP).spawn('true')",
+    "const M = `child_process`; require(M)",
+    "const a = 'exec'; const b = a; const cp = require('child_process'); cp[b]('true')",
+    "const k = ('eval'); globalThis[k](x)",
+  ])('reviews %s', (src) => {
+    expect(issues(src)).toContain('js.aliased-name');
+    expect(issues(src)).not.toContain('js.obfuscated-name');
+  });
+
+  it.each([
+    "const k = 'eval' as const; globalThis[k](x)",
+    "const k = 'eval' satisfies string; globalThis[k](x)",
+    "const k = <string>'eval'; globalThis[k](x)",
+    "const k = 'eval'!; globalThis[k](x)",
+  ])('reads through TypeScript casts: %s', (src) => {
+    expect(issues(src, 'ts')).toContain('js.aliased-name');
+    expect(issues(src, 'ts')).not.toContain('js.obfuscated-name');
+  });
+
+  it.each([
+    ['a computed constant', "const k = 'ex' + 'ec'; const cp = require('child_process'); cp[k]('true')"],
+    ['an alias of a computed constant', "const a = 'ev' + 'al'; const k = a; globalThis[k](x)"],
+    ['a template with a value', "const v = 'al'; const k = `ev${v}`; globalThis[k](x)"],
+    ['a decoded constant', "const k = atob('ZXZhbA=='); globalThis[k](x)"],
+    ['a computed module after an alias', "const a = 'child_'; require(a + 'process')"],
+    ['a computed member of an aliased module', "const M = 'child_process'; require(M)['ex' + 'ec']('true')"],
+    ['an element of an array', "const names = ['eval']; globalThis[names[0]](x)"],
+  ])('still blocks %s', (_name, src) => {
+    expect(issues(src)).toContain('js.obfuscated-name');
+  });
+
+  it('carries a hidden object to its members', () => {
+    expect(issues("const P = 'process'; globalThis[P].binding('fs')")).toContain('js.aliased-name');
+    expect(issues("globalThis['pro' + 'cess'].binding('fs')")).toContain('js.obfuscated-name');
+  });
+
+  it.each(["globalThis.eval(x)", "window.fetch('https://example.invalid')", "process.binding('fs')"])('does not flag a name written at the use: %s', (src) => {
+    expect(issues(src)).not.toContain('js.aliased-name');
+    expect(issues(src)).not.toContain('js.obfuscated-name');
+  });
+
+  it.each([
+    "const k = 'name'; user[k]",
+    "const M = './lib.js'; require(M)",
+    "require('child_process').exec('true')",
+  ])('does not flag %s', (src) => {
+    expect(issues(src)).not.toContain('js.aliased-name');
     expect(issues(src)).not.toContain('js.obfuscated-name');
   });
 });

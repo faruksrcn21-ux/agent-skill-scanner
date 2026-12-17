@@ -271,6 +271,32 @@ class Folder {
     this.scope = scope;
   }
 
+  /**
+   * T-E1: a literal, or a constant that holds one through plain aliases (const a = 'x'; const b = a), so that the
+   * value is in the file in clear text. A template counts only without values; nothing computed counts.
+   */
+  isPlainAlias(node: AstNode | undefined, depth = 0): boolean {
+    if (node === undefined || depth > MAX_FOLD_DEPTH) return false;
+    switch (node.type) {
+      case 'StringLiteral':
+        return true;
+      case 'TemplateLiteral':
+        return children(node, 'expressions').length === 0;
+      case 'Identifier': {
+        const name = text(node, 'name');
+        return name !== undefined && this.isPlainAlias(this.scope.constInit(name), depth + 1);
+      }
+      case 'TSAsExpression':
+      case 'TSSatisfiesExpression':
+      case 'TSNonNullExpression':
+      case 'TSTypeAssertion':
+      case 'TypeCastExpression':
+        return this.isPlainAlias(child(node, 'expression'), depth + 1);
+      default:
+        return false;
+    }
+  }
+
   value(node: AstNode | undefined, depth = 0): Const | undefined {
     if (node === undefined || depth > MAX_FOLD_DEPTH) return undefined;
     const known = this.memo.get(node);
@@ -525,10 +551,20 @@ function propertyName(member: AstNode, fold: (n: AstNode | undefined) => Const |
 
 // --- references ---------------------------------------------------------------------------------
 
+/**
+ * T-E1: how a name was written. NONE: in the code at the call. ALIAS: through constants that hold a plain literal,
+ * so the name is in the file in clear text (a review). COMPUTED: built, decoded or looked up (a block).
+ */
+const NONE = 0;
+const ALIAS = 1;
+const COMPUTED = 2;
+type Hiding = typeof NONE | typeof ALIAS | typeof COMPUTED;
+const HIDDEN_ISSUE = { [ALIAS]: 'js.aliased-name', [COMPUTED]: 'js.obfuscated-name' } as const;
+
 /** What an expression refers to: a global (possibly dotted, "" is the global object) or a module member. */
 type Ref =
-  | { readonly kind: 'global'; readonly name: string; readonly obfuscated: boolean }
-  | { readonly kind: 'module'; readonly module: string; readonly member: string; readonly obfuscated: boolean };
+  | { readonly kind: 'global'; readonly name: string; readonly hidden: Hiding }
+  | { readonly kind: 'module'; readonly module: string; readonly member: string; readonly hidden: Hiding };
 
 /** An array index as a property name: no API is named by one (T-E1). Linear: one bounded digit run (T-B5). */
 const INDEX = /^\d{1,16}$/;
@@ -721,7 +757,7 @@ class Analysis {
       case 'OptionalMemberExpression':
         if (n['computed'] === true) {
           const ref = this.resolve(n);
-          if (ref?.obfuscated === true && isSensitive(ref)) this.hit('js.obfuscated-name', n);
+          if (ref !== undefined && ref.hidden !== NONE && isSensitive(ref)) this.hit(HIDDEN_ISSUE[ref.hidden], n);
         }
         break;
       case 'TemplateLiteral':
@@ -762,6 +798,16 @@ class Analysis {
     }
   }
 
+  /** T-E1: how a name given by this expression was written (see Hiding). */
+  private hiding(n: AstNode | undefined): Hiding {
+    return this.folder.isPlainAlias(n) ? ALIAS : COMPUTED;
+  }
+
+  /** T-E1: how a folded value was written: a plain literal at the call is no hiding. */
+  private nameHiding(n: AstNode | undefined, c: Const | undefined): Hiding {
+    return c?.folded === true ? this.hiding(n) : NONE;
+  }
+
   resolve(node: AstNode | undefined, depth = 0): Ref | undefined {
     if (node === undefined || depth > MAX_FOLD_DEPTH) return undefined;
     const known = this.refs.get(node);
@@ -777,17 +823,18 @@ class Analysis {
       case 'Identifier': {
         const name = text(node, 'name') ?? '';
         const imported = this.scope.imports.get(name);
-        if (imported !== undefined) return { kind: 'module', ...imported, obfuscated: false };
+        if (imported !== undefined) return { kind: 'module', ...imported, hidden: NONE };
         if (this.scope.isDeclared(name)) return this.resolve(this.scope.constInit(name), d + 1);
-        return { kind: 'global', name: GLOBAL_OBJECTS.has(name) ? '' : name, obfuscated: false };
+        return { kind: 'global', name: GLOBAL_OBJECTS.has(name) ? '' : name, hidden: NONE };
       }
       case 'MemberExpression':
       case 'OptionalMemberExpression': {
         const prop = propertyName(node, (p) => this.folder.value(p));
         const base = prop === undefined ? undefined : this.resolve(child(node, 'object'), d + 1);
         if (prop === undefined || base === undefined) return undefined;
+        const how = prop.folded ? this.hiding(child(node, 'property')) : NONE;
         if (base.kind === 'global') {
-          return { kind: 'global', name: base.name === '' ? prop.name : `${base.name}.${prop.name}`, obfuscated: base.obfuscated || prop.folded };
+          return { kind: 'global', name: base.name === '' ? prop.name : `${base.name}.${prop.name}`, hidden: Math.max(base.hidden, how) as Hiding };
         }
         // T-E1: a folded member of a module hides an API when it names a sensitive API at any depth, or when it is
         // a member of the module itself or of a namespace in it (fs.promises, default), unless it is an index.
@@ -795,17 +842,19 @@ class Analysis {
         const owner = base.member.slice(base.member.lastIndexOf('.') + 1);
         const api = base.member === '' || NAMESPACES.has(owner);
         const hides = prop.folded && (SENSITIVE_NAMES.has(prop.name) || (api && !INDEX.test(prop.name)));
-        return { kind: 'module', module: base.module, member: base.member === '' ? prop.name : `${base.member}.${prop.name}`, obfuscated: base.obfuscated || hides };
+        return { kind: 'module', module: base.module, member: base.member === '' ? prop.name : `${base.member}.${prop.name}`, hidden: Math.max(base.hidden, hides ? how : NONE) as Hiding };
       }
       case 'CallExpression': {
         const callee = this.resolve(child(node, 'callee'), d + 1);
         if (callee?.kind !== 'global' || !REQUIRES.has(callee.name)) return undefined;
-        const name = this.folder.value(children(node, 'arguments')[0]);
-        return typeof name?.v === 'string' ? { kind: 'module', module: name.v, member: '', obfuscated: callee.obfuscated || name.folded } : undefined;
+        const arg = children(node, 'arguments')[0];
+        const name = this.folder.value(arg);
+        return typeof name?.v === 'string' ? { kind: 'module', module: name.v, member: '', hidden: Math.max(callee.hidden, this.nameHiding(arg, name)) as Hiding } : undefined;
       }
       case 'ImportExpression': {
-        const name = this.folder.value(child(node, 'source'));
-        return typeof name?.v === 'string' ? { kind: 'module', module: name.v, member: '', obfuscated: name.folded } : undefined;
+        const source = child(node, 'source');
+        const name = this.folder.value(source);
+        return typeof name?.v === 'string' ? { kind: 'module', module: name.v, member: '', hidden: this.nameHiding(source, name) } : undefined;
       }
       case 'AwaitExpression':
         return this.resolve(child(node, 'argument'), d + 1);
@@ -838,7 +887,7 @@ class Analysis {
 
     const ref = this.resolve(callee);
     if (ref !== undefined) {
-      if (ref.obfuscated && isSensitive(ref)) this.hit('js.obfuscated-name', n);
+      if (ref.hidden !== NONE && isSensitive(ref)) this.hit(HIDDEN_ISSUE[ref.hidden], n);
       if (ref.kind === 'global') this.onGlobalCall(n, ref.name, args, isNew);
       else this.onModuleCall(n, moduleBase(ref.module), ref.member, args, isNew);
       if (!this.isEnvCopy(n) && args.some((a) => this.isWholeEnv(a)) && ((ref.kind === 'global' && ENV_SINKS.has(ref.name)) || isNetworkCall(ref))) {
@@ -920,7 +969,8 @@ class Analysis {
     const c = this.folder.value(arg);
     if (typeof c?.v === 'string') {
       this.capability(c.v, n);
-      if (c.folded && SENSITIVE_MODULES.has(moduleBase(c.v))) this.hit('js.obfuscated-name', n);
+      const how = this.nameHiding(arg, c);
+      if (how !== NONE && SENSITIVE_MODULES.has(moduleBase(c.v))) this.hit(HIDDEN_ISSUE[how], n);
       return;
     }
     this.hit('js.dynamic-import', n);
