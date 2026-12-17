@@ -61,7 +61,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 | T-A1 | `npm install` / `pip install` ile kurulum script'lerinin çalışması | Paketler asla kurulmaz; yalnızca arşiv (`.tgz`, `.whl`, `.zip`) indirilip açılır | v0.1 |
 | T-A2 | `import` / `require` / `eval` ile modül kodunun çalışması | Tüm kaynak, saf JS parser'larla okunur (`@babel/parser`, `tree-sitter` WASM). Python için Python yorumlayıcısı **çağrılmaz** | v0.1 |
 | T-A3 | Tarayıcının kendi kodunda tehlikeli API kullanımı | Çekirdekte `child_process`, `vm`, `eval`, `new Function`, dinamik `import()` yasak; ESLint kuralı + CI kontrolü | v0.1 |
-| T-A4 | YAML/JSON parser zafiyetleri (özel etiketler, prototype pollution) | YAML yalnızca güvenli şemayla okunur; `__proto__`, `constructor`, `prototype` anahtarları reddedilir; nesneler `Object.create(null)` ile kurulur | v0.1 |
+| T-A4 | YAML/JSON parser zafiyetleri (özel etiketler, prototype pollution) | YAML yalnızca güvenli şemayla okunur; `__proto__`, `constructor`, `prototype` anahtarları reddedilir; nesneler `Object.create(null)` ile kurulur. YAML olmayan ama yalnızca `anahtar: değer` satırlarından oluşan skill frontmatter'ı satır satır okunur ve review olur; başka her ayrıştırma hatası `INCOMPLETE` kalır | v0.1 |
 | T-A5 | Parser'ın kendisinde bir açık | Parser'lar sabitlenmiş sürümde tutulur, ayrı `worker_thread` içinde ve kaynak limitleriyle çalışır; çökme `INCOMPLETE` üretir | v0.1 |
 
 ### B. Kaynak tüketme / çökertme (→ V1, V3)

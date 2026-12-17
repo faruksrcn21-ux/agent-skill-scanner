@@ -2,6 +2,17 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Unreleased
+
+### Fixed
+
+- Skill frontmatter that is not valid YAML (T-A4): many skills write `description: Draw diagrams: create, update`,
+  where the unquoted ": " is a YAML error, and the scan was INCOMPLETE. Frontmatter made only of `key: value`
+  lines, indented continuations, comments and blank lines is now read line by line and reported as the review
+  `md.frontmatter-not-yaml`; its name and description are the package's claim. Anything else that does not
+  parse, a duplicate or forbidden key, and failures other than syntax stay INCOMPLETE. Rescanning the 47 scanned
+  targets with such errors: 234 frontmatter blocks now read, and 12 targets move from INCOMPLETE to REVIEW.
+
 ## 0.2.3 — 2026-12-17
 
 Fewer false alarms from bundled code, environment copies, bidi data and agent installers, and TypeScript

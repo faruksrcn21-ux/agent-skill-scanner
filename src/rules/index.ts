@@ -6,6 +6,7 @@ import { type ParseOutcome, type Parser, parseFailureFinding, type SafeData } fr
 import type { LayerOutput } from '../core/verdict/index.ts';
 import { type CapEvidence, shellCapabilities } from './claims/capability.ts';
 import { type ManifestClaim, manifestClaim, manifestKind } from './claims/claims.ts';
+import { looseFrontmatter } from './claims/frontmatter.ts';
 import { pyprojectManifest } from './claims/pyproject.ts';
 import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
@@ -112,7 +113,18 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
     case 'markdown': {
       const md = scanMarkdown(text);
       sink.addHits(md.hits, path);
-      const front = md.frontmatter === undefined ? undefined : await parsed(parser.parseYaml(md.frontmatter.text));
+      let front: SafeData | undefined;
+      if (md.frontmatter !== undefined) {
+        const result = await parser.parseYaml(md.frontmatter.text);
+        // T-A4: frontmatter that is not YAML but plain `key: value` lines is read line by line, as a review.
+        const loose = result.ok || result.reason !== 'syntax' ? undefined : looseFrontmatter(md.frontmatter.text);
+        if (result.ok) front = result.value;
+        else if (loose === undefined) sink.addFinding(parseFailureFinding(result.reason, path));
+        else {
+          sink.add('md.frontmatter-not-yaml', path, md.frontmatter.line);
+          front = loose;
+        }
+      }
       manifest(front);
       addEvidence(ctx, path, shellCapabilities(md.code), true, docs);
       addEvidence(ctx, path, shellCapabilities(md.otherCode, true), true, docs);
