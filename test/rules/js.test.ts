@@ -486,6 +486,52 @@ describe('parsing (T-G6, T-B4)', () => {
     expect(issues('eval(<any>x)', 'dts')).toEqual(['js.eval-dynamic']); // a type assertion, not JSX
   });
 
+  it('accepts names declared twice in a declaration file only', () => {
+    const twice = 'declare const Base: typeof HTMLElement;\ntype Size = 1;\ndeclare const Base: typeof HTMLElement;\ntype Size = 2;\n';
+    expect(issues(twice, 'dts')).toEqual([]);
+    expect(issues(twice, 'ts')).toEqual(['js.parse-error']);
+    expect(issues('let a; let a; eval(x)', 'js')).toEqual(['js.eval-dynamic', 'js.parse-error']);
+    expect(issues(`${twice}const a = 1 +;`, 'dts')).toEqual(['js.parse-error']);
+    expect(issues(`${twice}class A { constructor() {} constructor() {} }`, 'dts')).toEqual(['js.parse-error']);
+    expect(issues(`${twice}eval(atob(x))`, 'dts')).toContain('js.eval-dynamic');
+  });
+
+  // T-G6: decorators (Angular, NestJS, TypeORM, Lit) and auto-accessors are standard syntax in TypeScript and
+  // JavaScript; a file that uses them was unreadable and the whole package INCOMPLETE.
+  it.each([
+    ['ts', "@Component({ selector: 'app-root' })\nexport class App { @Input() name: string; constructor(@Inject(X) x: X) {} }"],
+    ['ts', 'export @dec class A {}'],
+    ['ts', 'class A { accessor x = 1; static accessor y: number; @dec accessor z = 2; }'],
+    ['tsx', '@observer class A extends React.Component { render() { return <div />; } }'],
+    ['dts', 'export declare class Avatar { accessor size: number; static accessor count: number; }'],
+    ['js', 'export @dec class A {}'],
+    ['js', 'class A { m(@p x) {} }'],
+    ['ts', '@dec export class A { m(@p x: string) {} }'],
+    ['js', '@customElement("x-a") class A extends LitElement { @property() accessor name = ""; }'],
+  ] as const)('parses decorators and accessors (%s): %s', (flavor, src) => {
+    expect(issues(src, flavor)).toEqual([]);
+  });
+
+  it.each([
+    ['ts', 'export @dec class A {}\nclass B { m(@p x: string) {} }'],
+    ['ts', '@dec class A { m() { return 1 +; } }'],
+    ['js', 'const a = 1 +; // @x'],
+  ] as const)('still reports a file neither reading parses cleanly (%s): %s', (flavor, src) => {
+    expect(issues(src, flavor)).toContain('js.parse-error');
+  });
+
+  it('analyzes the code of a file read the second way', () => {
+    expect(issues('export @dec class A { m() { eval(x); } }', 'ts')).toEqual(['js.eval-dynamic']);
+  });
+
+  it.each([
+    ['ts', "@dec(eval(atob(x))) class A {}"],
+    ['js', 'class A { @dec(eval(x)) m() {} }'],
+    ['ts', 'class A { accessor x = eval(y); }'],
+  ] as const)('analyzes the code in decorators and accessors (%s): %s', (flavor, src) => {
+    expect(issues(src, flavor)).toContain('js.eval-dynamic');
+  });
+
   it('reports trees deeper than the limit', () => {
     expect(issues(`x = ${'['.repeat(100)}1${']'.repeat(100)}`, 'js', 50)).toEqual(['js.too-deep']);
     expect(issues(`x = ${'['.repeat(20)}1${']'.repeat(20)}`, 'js', 50)).toEqual([]);

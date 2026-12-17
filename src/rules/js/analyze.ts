@@ -48,14 +48,55 @@ const PARSE_OPTIONS = {
 } as const;
 /**
  * Parser plugins per flavor. A declaration file allows declarations without values (`export const X: string`);
- * it still parses any code in the file, so analysis is not lost (T-G6).
+ * it still parses any code in the file, so analysis is not lost (T-G6). Auto-accessors (`accessor x = 1`) are
+ * read everywhere.
  */
 const PLUGINS: Readonly<Record<JsFlavor, ParserPlugin[]>> = {
-  js: ['jsx'],
-  ts: ['typescript'],
-  tsx: ['typescript', 'jsx'],
-  dts: [['typescript', { dts: true }]],
+  js: ['jsx', 'decoratorAutoAccessors'],
+  ts: ['typescript', 'decoratorAutoAccessors'],
+  tsx: ['typescript', 'jsx', 'decoratorAutoAccessors'],
+  dts: [['typescript', { dts: true }], 'decoratorAutoAccessors'],
 };
+
+/**
+ * T-G6: the two kinds of decorators exclude each other in the parser: TypeScript's (Angular, NestJS, also on
+ * parameters) and the standard ones (`export @dec class`). A file with an @ that the first does not read
+ * cleanly is read with the other, which is used only if it reads cleanly.
+ */
+const DECORATORS: readonly [ParserPlugin, ParserPlugin] = ['decorators-legacy', 'decorators'];
+
+/**
+ * Recovered syntax errors that count. In a declaration file a name declared twice (as bundled .d.ts files
+ * do) changes nothing in the tree, and nothing in such a file runs (T-G6).
+ */
+function syntaxErrors(ast: AstNode, flavor: JsFlavor): unknown[] {
+  const errors = ast['errors'];
+  if (!Array.isArray(errors)) return [];
+  return flavor === 'dts' ? errors.filter((e) => (e as { reasonCode?: unknown }).reasonCode !== 'VarRedeclaration') : errors;
+}
+
+function parseSource(source: string, flavor: JsFlavor): AstNode {
+  const [first, other] = DECORATORS;
+  const read = (decorators: ParserPlugin): AstNode => parse(source, { ...PARSE_OPTIONS, plugins: [...PLUGINS[flavor], decorators] }) as unknown as AstNode;
+  let failure: unknown;
+  let ast: AstNode | undefined;
+  try {
+    ast = read(first);
+    if (syntaxErrors(ast, flavor).length === 0) return ast;
+  } catch (e) {
+    failure = e;
+  }
+  if (source.includes('@')) {
+    try {
+      const retry = read(other);
+      if (syntaxErrors(retry, flavor).length === 0) return retry;
+    } catch {
+      // the first reading's result stands
+    }
+  }
+  if (ast !== undefined) return ast;
+  throw failure;
+}
 
 /** Keys that never hold code. */
 const SKIP_KEYS: ReadonlySet<string> = new Set([
@@ -1582,7 +1623,7 @@ export function analyzeJs(source: string, flavor: JsFlavor, maxAstDepth: number)
 export function analyzeJsFacts(source: string, flavor: JsFlavor, maxAstDepth: number): CodeFacts {
   let ast: AstNode;
   try {
-    ast = parse(source, { ...PARSE_OPTIONS, plugins: PLUGINS[flavor] }) as unknown as AstNode;
+    ast = parseSource(source, flavor);
   } catch (e) {
     const line = errorLine(e);
     const issue: RuleIssue = e instanceof RangeError ? 'js.too-deep' : 'js.parse-error';
@@ -1591,8 +1632,8 @@ export function analyzeJsFacts(source: string, flavor: JsFlavor, maxAstDepth: nu
   const analysis = new Analysis(source);
   // Recovered syntax errors: the tree may differ from what an engine runs, so the file is INCOMPLETE,
   // but the recovered tree is still analyzed (findings can only go up).
-  const errors = ast['errors'];
-  if (Array.isArray(errors) && errors.length > 0) {
+  const errors = syntaxErrors(ast, flavor);
+  if (errors.length > 0) {
     const line = errorLine(errors[0]);
     analysis.hit('js.parse-error', line === undefined ? undefined : { type: 'ParseError', loc: { start: { line } } });
   }

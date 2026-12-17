@@ -40,6 +40,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   became ``self: new t.Name(`self`)`` and was not recognized; its compile step blocked as dynamic code (and as
   running downloaded code next to network access) in @modelcontextprotocol/inspector. A template literal without
   values now counts like a string there, and only there.
+- Decorators and auto-accessors (T-G6): Babel 8 reads neither without a plugin, so every TypeScript or JavaScript
+  file with `@Component(...)`, `@Injectable()`, `@property() accessor x` (Angular, NestJS, TypeORM, Lit) or a
+  declaration with `accessor` was a parse error, and the whole package INCOMPLETE. Both are now read and the code
+  in them is analyzed. TypeScript's decorators (also on parameters) and the standard ones (`export @dec class`)
+  exclude each other in the parser: a file that the first does not read cleanly is read with the other, which is
+  used only if it reads cleanly. @shopify/dev-mcp goes from 134 parse errors to 6.
+- Names declared twice in a declaration file (T-G6): bundled .d.ts files repeat `declare const` and `type`
+  names; that is no longer a parse error in a .d.ts file. Nothing in such a file runs and the tree is the same.
+  Everywhere else a redeclaration is still a parse error.
 
 ## 0.2.4 — 2026-12-17
 
