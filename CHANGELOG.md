@@ -2,7 +2,10 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
-## Unreleased
+## 0.2.3 — 2026-12-17
+
+Fewer false alarms from bundled code, environment copies, bidi data and agent installers, and TypeScript
+declaration files parse.
 
 ### Fixed
 
