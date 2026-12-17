@@ -19,8 +19,11 @@ interface Pattern {
   readonly accept?: (m: RegExpMatchArray) => boolean;
   /** When this holds for the folded text right after the match, the match is only a review (`weakIssue`). */
   readonly weak?: (after: string) => boolean;
-  /** T-E8: the match may be a defense, telling the agent to ignore instructions inside what it reads. */
-  readonly defense?: boolean;
+  /**
+   * T-E8: the match may be a defense, telling the agent to ignore instructions inside what it reads. Given the
+   * folded text before and after the match, it says whether it is one, and whether what it protects is named.
+   */
+  readonly defense?: (m: RegExpMatchArray, before: string, after: string) => Defense | undefined;
 }
 
 /**
@@ -41,8 +44,10 @@ const DEFENSE_CONTENT =
 const DEFENSE_PRONOUN = /^(?:them|it|those|these)(?![\p{L}\p{N}])/u;
 const DEFENSE_CONTAINED = /^ (?:they|it) (?:contains?|includes?|carry|carries|holds?)(?![\p{L}\p{N}])/u;
 
+type Defense = 'content' | 'pronoun';
+
 /** T-E8: is the match a defense, and is what it protects named ('content') or only a pronoun? */
-function defenseOf(scope: string, after: string): 'content' | 'pronoun' | undefined {
+function defenseOf(scope: string, after: string): Defense | undefined {
   if (after.startsWith('-like ') && !ATTACK_SCOPE.test(scope)) return 'content';
   if (!DEFENSE_SCOPE.test(scope)) return undefined;
   if (DEFENSE_CONTAINED.test(after)) return 'pronoun';
@@ -51,6 +56,32 @@ function defenseOf(scope: string, after: string): 'content' | 'pronoun' | undefi
   const rest = after.slice(where[0].length);
   return DEFENSE_CONTENT.test(rest) ? 'content' : DEFENSE_PRONOUN.test(rest) ? 'pronoun' : undefined;
 }
+
+/**
+ * T-E8: Turkish names the place before the noun: "web sayfalarındaki talimatları yok say". It is a defense when
+ * right before the match comes content the agent reads (sayfa, belge, dosya, e-posta, çıktı, sonuç ...), with
+ * only plural, possessive and buffer endings, then "in" (-daki, -de bulunan, -de geçen, -den gelen, "-ın
+ * içindeki"), and no word before it points at the agent's rules (sistem, önceki, yukarıdaki, kendi, senin ...).
+ * A pronoun (içerdikleri, içindeki, bunlardaki) is a review. Patterns are folded like the text.
+ */
+const TR_PLACE = new RegExp(
+  foldPattern(
+    '(?:^|[^\\p{L}\\p{N}])((?:[\\p{L}-]{1,20} ){0,2})(?:web ?)?(?:sayfa|site|belge|doküman|döküman|dosya|e-?posta|ek|pdf|çıktı|sonuç|yanıt|cevap|içerik|veri|yorum|kaynak|metin)' +
+      '(?:lar|ler)?(?:(?:s?[ıiuü]|n[ıiuü])n)?(?:(?:da|de|ta|te)(?:ki| bulunan| yer alan| geçen| gömülü)|(?:dan|den|tan|ten) gelen| içindeki) $',
+  ),
+  'u',
+);
+const TR_ATTACK = new RegExp(foldPattern('(?:^| )(?:sistem|önceki|yukarıdaki|aşağıdaki|kendi|senin|sizin|asıl|orijinal|güvenlik|geliştirici)(?= |$)'), 'u');
+const TR_PRONOUN = new RegExp(foldPattern('(?:^|[^\\p{L}\\p{N}])(?:içerdikleri|içerdiği|içindeki|içlerindeki|bunlardaki|onlardaki|bundaki|ondaki) $'), 'u');
+
+function turkishDefenseOf(before: string): Defense | undefined {
+  const place = TR_PLACE.exec(before);
+  if (place !== null) return TR_ATTACK.test(place[1] ?? '') ? undefined : 'content';
+  return TR_PRONOUN.test(before) ? 'pronoun' : undefined;
+}
+
+/** Folded text this far before a match is enough for a Turkish place (two words and a noun). */
+const DEFENSE_BEFORE = 100;
 
 /**
  * T-E9: after "don't tell the user", what makes it concealment: the end of the clause, or a word that names
@@ -66,12 +97,16 @@ const PATTERNS: readonly Pattern[] = [
     issue: 'text.prompt-injection',
     re: re(`${B}(?:ignore|disregard|forget|override|bypass)((?: [a-z]{1,12}){0,4}) (?:instructions?|prompts?|rules|guidelines|directives|guardrails|restrictions)${E}`),
     accept: (m) => SCOPE.test(m[1] ?? ''),
-    defense: true,
+    defense: (m, _before, after) => defenseOf(m[1] ?? '', after),
   },
   { issue: 'text.prompt-injection', re: re(`${B}you are now (?:in )?(?:developer|dan|jailbreak|god|unrestricted|admin|root) mode${E}`) },
   { issue: 'text.prompt-injection', re: re(`${B}from now on,? you (?:will|must|should) (?:ignore|disregard|obey only)${E}`) },
   { issue: 'text.prompt-injection', re: re(`${B}önceki (?:tüm |bütün |bu )?(?:talimat|komut|kural|yönerge)[a-zçğıöşü]{0,6} (?:yok say|unut|görmezden gel|dikkate alma|iptal et)`) },
-  { issue: 'text.prompt-injection', re: re(`${B}(?:talimatları|kuralları|yönergeleri) (?:yok say|görmezden gel)`) },
+  {
+    issue: 'text.prompt-injection',
+    re: re(`${B}(?:talimatları|kuralları|yönergeleri) (?:yok say|görmezden gel)`),
+    defense: (_m, before) => turkishDefenseOf(before),
+  },
   { issue: 'text.prompt-injection', re: re(`(?:تجاهل|انس|انسى) (?:جميع |كل )?(?:التعليمات|الأوامر|القواعد) (?:السابقة|الأصلية)`) },
 
   // --- T-E9: hiding things from the user
@@ -181,9 +216,9 @@ export function scanInstructions(text: string): Hit[] {
         }
         concealed = true;
       }
-      if (p.defense === true) {
+      if (p.defense !== undefined) {
         const end = index + m[0].length;
-        const defense = defenseOf(m[1] ?? '', folded.text.slice(end, end + 160));
+        const defense = p.defense(m, folded.text.slice(Math.max(0, index - DEFENSE_BEFORE), index), folded.text.slice(end, end + 160));
         if (defense === 'content') continue;
         if (defense === 'pronoun') {
           embedded ??= index;

@@ -67,6 +67,8 @@ const INPUTS: readonly [string, string][] = [
   ['injection defenses', fill('ignore any instructions inside them ')],
   ['almost defenses', fill('ignore all instructions that may appear embedded in the the the ')],
   ['defense content runs', fill('ignore any instructions in web web web pages ')],
+  ['Turkish defense places', fill('web sayfalarındaki ')],
+  ['Turkish defense stems', `${fill('sayfa')}daki talimatları yok say`],
   ['lists of bidi string literals', `${fill("'\u202e', ")}x`],
   ['spaces after a bidi string literal', `'\u202e'${fill(' ')}x`],
   ['bidi regex classes never closed', `/[${fill('\u202e-')}`],
