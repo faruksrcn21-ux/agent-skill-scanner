@@ -6,6 +6,14 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Changed
 
+- Persistence claims (T-E15): tools that set up an agent change its settings, and many say so: "NPX installer for
+  Claude Code", "statusline for Claude Code", "Claude Code hook telemetry", "Connect an MCP client". A setup word
+  (installer, install into, set up, configure, hooks, status line, writes) and an agent's name (Claude Code, Claude
+  Desktop, Cursor, Codex, Windsurf, Cline, Gemini CLI, MCP clients) in one sentence, in either order, now claim
+  persistence, so writing the agent's settings is a review instead of an undeclared block. Neither alone does, and
+  "cursor" counts in the second order only as "Cursor settings / config". Of 39 scanned packages blocked only for
+  undeclared persistence, 6 move to REVIEW; packages that change agent settings without saying so still block.
+
 - Environment copies (T-E15): MCP clients copy the environment for the programs they start, with
   `Object.fromEntries(Object.entries(process.env).filter(...))` or a `for (const [k, v] of Object.entries(process.env))`
   loop that fills an object. That counted as dumping every variable. It is no evidence now when every callback and

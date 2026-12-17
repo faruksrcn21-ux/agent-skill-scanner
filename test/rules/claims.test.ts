@@ -52,6 +52,24 @@ describe('claimedCapabilities', () => {
     ['Adds a cron job that runs at startup', 'persistence'],
     ['Açılışta otomatik başlatır', 'persistence'],
     ['يعمل في الخلفية عند بدء التشغيل', 'persistence'],
+    // T-E15: tools that set up an agent change its settings; saying so near the agent's name is the claim.
+    ['NPX installer for Claude Code workflow engine client setup', 'persistence'],
+    ['Battery-themed statusline for Claude Code', 'persistence'],
+    ['Custom status line for Claude Code', 'persistence'],
+    ['Export Claude Code hook telemetry to a collector', 'persistence'],
+    ['Connect an MCP client (Claude Desktop, Claude Code, etc.) to your workspaces', 'persistence'],
+    ['Configures Cursor and Windsurf to use this server', 'persistence'],
+    ['Installs into Codex and Gemini CLI', 'persistence'],
+    ['Sets up the server in your MCP clients', 'persistence'],
+    ['Writes Claude Desktop config for you', 'persistence'],
+    ["Adds the server to Cursor's MCP config", 'persistence'],
+    ['Updates Cursor settings for you', 'persistence'],
+    ['Hooks for Claude Code that log tool calls', 'persistence'],
+    ['Claude Desktop settings manager', 'persistence'],
+    ['Writes the MCP entry for Claude Code', 'persistence'],
+    ['Configures Windsurf to use this server', 'persistence'],
+    ['Claude Code için kurulum aracı', 'persistence'],
+    ['Cursor ayarlarını yapılandırır', 'persistence'],
   ])('reads "%s" as %s', (text, cap) => {
     expect(claims(text)).toContain(cap);
   });
@@ -60,6 +78,24 @@ describe('claimedCapabilities', () => {
     expect(claims('Formats markdown tables')).not.toEqual(expect.arrayContaining(['network']));
     expect(claims('Ağaç yapısını çizer')).toEqual([]); // "ağaç" (tree) is not "ağ" (network)
     expect(claims('Draws diagrams of a folder')).toEqual([]);
+    // T-E15: an agent's name, or a setup word, alone is no claim to change the agent's settings.
+    for (const text of [
+      'MCP server for Claude Desktop',
+      'Connects Claude to your Postgres database',
+      'Hooks for React state. Works with Cursor',
+      'Status line widget for Vim',
+      'Setup takes seconds',
+      'Claude Code Rust - native Rust terminal interface for Claude Code',
+      'Kobaru MCP client, a payment wallet for AI agents',
+      'Installs dependencies quickly for any project',
+      'A cursor-based pagination helper with hooks',
+      'A database cursor with hooks and settings',
+      'Setup for claude-like models',
+      'Works with Claude Code. Settings live in your app',
+      'Hooks for building fast and reliable state machines in apps for Claude',
+      'Hooks for claudes and cursors',
+      'Configure the hooks of your app. Claude is a name here',
+    ]) expect(claims(text), text).not.toContain('persistence');
     expect(claims('')).toEqual([]);
   });
 });

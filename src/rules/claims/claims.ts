@@ -61,6 +61,14 @@ const KEYWORDS: Readonly<Record<Capability, readonly RegExp[]>> = {
     /(?<![\p{L}\p{N}])(?:startup (?:items?|scripts?|folder|programs?)|runs? at startup|autostart|auto-start|(?:at|on) boot|boot time|login items?|cron(?:tab)?(?:\s?jobs?)?(?!\p{L})|scheduled (?:tasks?|jobs?)|task scheduler|daemon|background (?:service|task|job)s?|systemd|launchd|launch ?agents?|shell profiles?|bashrc|zshrc|dotfiles?|git hooks?|shell hooks?|mcp config|agent config)/u,
     /(?<![\p{L}\p{N}])(?:başlangiçta çaliş|otomatik başla|açilişta|zamanlanmiş (?:görev|iş)|arka ?planda çaliş|cron|servis olarak|git kanca)/u,
     /(?<![\p{L}\p{N}])[وبلفك]?(?:ال)?(?:بدء (?:ال)?تشغيل|اقلاع|مهام مجدوله|مهمه مجدوله|يعمل في (?:ال)?خلفيه|خدمه خلفيه)/u,
+    // T-E15: setting up an agent changes its settings. A setup word and an agent's name in one sentence,
+    // in either order, claim that; neither alone does. Bounded gaps, no nested quantifiers (T-B5).
+    /(?<![\p{L}\p{N}])(?:installer|install(?:s|ing)? (?:into|in|to|for)|setup|set(?:s|ting)? up|configur\p{L}{0,6}|hooks?|status ?line|writes?)(?![\p{L}\p{N}])[^\n.!?]{0,40}?(?<![\p{L}\p{N}])(?:claude(?: code| desktop)?|cursor|codex|windsurf|cline|gemini cli|mcp (?:clients?|hosts?))(?![\p{L}\p{N}-])/u,
+    /(?<![\p{L}\p{N}])(?:claude(?: code| desktop)?|codex|windsurf|cline|gemini cli)(?![\p{L}\p{N}-])[^\n.!?]{0,30}?(?<![\p{L}\p{N}])(?:hooks?|status ?line|settings|config(?:uration)?)(?![\p{L}\p{N}])/u,
+    // "cursor" is also a word: only "Cursor settings" / "Cursor config" / "Cursor's MCP config".
+    /(?<![\p{L}\p{N}])cursor(?:'s)? (?:mcp )?(?:settings|config(?:uration)?)(?![\p{L}\p{N}])/u,
+    /(?<![\p{L}\p{N}])connect(?:s|ing)? (?:an? |your |any )?mcp clients?(?![\p{L}\p{N}])/u,
+    /(?<![\p{L}\p{N}])(?:(?:kurulum|kurucu|yapilandir|ayarlar)\p{L}{0,8}[^\n.!?]{0,40}?(?<![\p{L}\p{N}])(?:claude|cursor|codex)|(?:claude|cursor|codex)(?![\p{L}\p{N}])[^\n.!?]{0,40}?(?<![\p{L}\p{N}])(?:kurulum|kurucu|yapilandir|ayarlar))/u,
   ],
 };
 

@@ -26,6 +26,9 @@ const ALL: readonly [string, (t: string) => unknown][] = [
 
 const INPUTS: readonly [string, string][] = [
   ['spaces', fill(' ')],
+  ['agent setup words', fill('setup hooks claude ')],
+  ['agent names without setup words', fill('claude code cursor ')],
+  ['setup words without agent names', fill('configure installer status line ')],
   ['one long word', fill('a')],
   ['download words', fill('curl ')],
   ['download without pipe target', fill('curl x |')],
