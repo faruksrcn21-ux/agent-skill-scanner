@@ -1,10 +1,11 @@
 // The rules layer end to end: classification, text rules, parsing and fail-closed behavior (T-G6, T-B6).
 import { afterAll, describe, expect, it } from 'vitest';
-import type { ExtractedFile } from '../../src/core/extract/index.ts';
+import { type ExtractedFile, extractArchive } from '../../src/core/extract/index.ts';
 import { Deadline, DEFAULT_LIMITS, resolveLimits } from '../../src/core/limits/index.ts';
 import { createParser } from '../../src/core/parse/index.ts';
 import { decide } from '../../src/core/verdict/index.ts';
 import { analyzeFiles } from '../../src/rules/index.ts';
+import { enc, gzip, tar } from '../helpers/archives.ts';
 
 const parser = createParser(DEFAULT_LIMITS);
 afterAll(() => parser.close());
@@ -74,6 +75,15 @@ describe('analyzeFiles', () => {
     expect(await codes([file('k8s/app.yaml', 'kind: Service\n---\nkind: Deployment\n')])).toEqual([]);
     expect(await codes([file('k8s/app.yml', 'kind: Service\n---\nx: !!python/object/apply:os.system ["echo"]\n')])).toEqual(['parse.unsupported-tag']);
     expect(await codes([file('SKILL.md', '---\nname: a\n---\nBody\n'), file('a.yaml', 'a: 1\n---\na: [1\n')])).toEqual(['parse.syntax']);
+  });
+
+  it('analyzes a gzipped file inside a package as the file it holds (T-E3)', async () => {
+    const pkg = extractArchive(tar([{ name: 'package/types.d.ts.gz', data: gzip(enc('declare const a: 1;\neval(<any>x);\n')) }]));
+    expect(pkg.complete).toBe(true);
+    const out = await analyzeFiles(pkg.files, parser);
+    expect(out.findings.map((f) => [f.code, f.untrustedLocation])).toEqual([['js.eval-dynamic', 'package/types.d.ts.gz!/types.d.ts']]);
+    const clean = extractArchive(tar([{ name: 'package/data.csv.gz', data: gzip(enc('a,b\n1,2\n')) }]));
+    expect((await analyzeFiles(clean.files, parser)).findings).toEqual([]);
   });
 
   it('analyzes Python in the worker (T-E2)', async () => {

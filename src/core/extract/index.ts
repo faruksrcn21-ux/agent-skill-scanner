@@ -15,7 +15,8 @@ import { readZip } from './zip.ts';
 
 export type { ExtractedFile } from './context.ts';
 
-export type ArchiveFormat = 'zip' | 'tar' | 'tar+gzip';
+/** `gzip`: one gzipped file inside a package, read as that file (never the outer input). */
+export type ArchiveFormat = 'zip' | 'tar' | 'tar+gzip' | 'gzip';
 
 export interface ExtractResult {
   /** Detected from magic bytes; null when the input was not recognized or could not be opened. */
@@ -42,6 +43,16 @@ function gunzipBounded(input: Uint8Array, ctx: ExtractContext): Uint8Array | nul
   }
 }
 
+/**
+ * Name of the file inside a gzipped one: its file name without a final ".gz" or ".gzip" (any case), or the
+ * whole file name when nothing but dots would be left. Never from the gzip header, which the packer chose.
+ */
+export function gunzippedName(path: string): string {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const stem = name.replace(/\.gz(?:ip)?$/i, '');
+  return /^\.*$/.test(stem) ? name : stem;
+}
+
 /** Reads an archive into a context; also opens archives nested in it (T-E3). */
 export function openArchive(input: Uint8Array, ctx: ExtractContext): ArchiveFormat | null {
   if (input.length > ctx.limits.maxInputBytes) {
@@ -59,8 +70,14 @@ export function openArchive(input: Uint8Array, ctx: ExtractContext): ArchiveForm
       const inner = gunzipBounded(input, ctx);
       if (inner === null) return null;
       if (!looksLikeTar(inner)) {
-        ctx.report.add('unknown-format');
-        return null;
+        // T-E3: inside a package, one gzipped file (types.d.ts.gz, data.csv.gz) is read as that file, through
+        // the same entry checks and budgets as any other. The outer input has no name to give it.
+        if (ctx.nestedPath === undefined) {
+          ctx.report.add('unknown-format');
+          return null;
+        }
+        ctx.entry(gunzippedName(ctx.nestedPath), 'file', () => inner);
+        return 'gzip';
       }
       readTar(inner, ctx);
       return 'tar+gzip';

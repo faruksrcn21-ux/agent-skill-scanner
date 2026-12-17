@@ -30,6 +30,9 @@ const DATA_FORMATS: readonly { readonly magic: readonly number[]; readonly at?: 
   { magic: [0x00, 0x01, 0x00, 0x00, 0x00], ext: ['ttf'] },
   { magic: [0x4f, 0x54, 0x54, 0x4f], ext: ['otf'] },
   { magic: [0x00, 0x00, 0x01, 0x00], ext: ['ico'] },
+  // T-E3: the extractor opens every gzip (or reports it as not analyzed), and no script starts with these bytes.
+  // Zip stays out: a zip can sit behind a shell script, which would then go unread.
+  { magic: [0x1f, 0x8b, 0x08], ext: ['gz', 'tgz', 'gzip', 'svgz'] },
 ];
 
 const EXECUTABLE_MAGIC: readonly (readonly number[])[] = [

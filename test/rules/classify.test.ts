@@ -29,6 +29,16 @@ describe('binary files (T-E3)', () => {
     expect(classify('notes.md', bytes(0x89, 0x50, 0x4e, 0x47))).toEqual({ binary: true, issue: 'file.extension-mismatch' });
   });
 
+  it('T-E3 accepts gzip, whose content the extractor opens or reports, under a gzip extension only', () => {
+    for (const p of ['types.d.ts.gz', 'a.TGZ', 'x.gzip', 'icon.svgz']) expect(classify(p, bytes(0x1f, 0x8b, 0x08, 0))).toEqual({ binary: true });
+    expect(classify('install.sh', bytes(0x1f, 0x8b, 0x08, 0))).toEqual({ binary: true, issue: 'file.extension-mismatch' });
+    expect(classify('data.bin', bytes(0x1f, 0x8b, 0x07, 0))).toEqual({ binary: true, issue: 'file.unknown-binary' });
+  });
+
+  it('T-E3 keeps zip files a review: a zip can sit behind a script that runs', () => {
+    expect(classify('bundle.zip', bytes(0x50, 0x4b, 0x03, 0x04, 0))).toEqual({ binary: true, issue: 'file.unknown-binary' });
+  });
+
   it('flags invalid UTF-8 and NUL bytes as unknown binary', () => {
     expect(classify('a.txt', Uint8Array.from([0x61, 0xff, 0xfe, 0x62]))).toEqual({ binary: true, issue: 'file.unknown-binary' });
     expect(classify('a.txt', Uint8Array.from([0x61, 0x00, 0x62]))).toEqual({ binary: true, issue: 'file.unknown-binary' });

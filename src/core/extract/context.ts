@@ -57,6 +57,8 @@ export class ExtractContext {
   private readonly depth: number;
   /** Prefix of every path in this archive: "" outside, "<archive path>!/" inside a nested one. */
   private readonly base: string;
+  /** Path of this archive inside its parent, as normalized there; undefined for the outer input. */
+  readonly nestedPath: string | undefined;
 
   constructor(limits: Limits, inputLength: number, opener?: Opener, parent?: { readonly ctx: ExtractContext; readonly path: string }) {
     this.limits = limits;
@@ -68,6 +70,7 @@ export class ExtractContext {
       this.budget = { entries: 0, bytes: 0, stopped: false };
       this.depth = 1;
       this.base = '';
+      this.nestedPath = undefined;
     } else {
       const archive = parent.ctx.base + parent.path;
       this.report = new Report(parent.ctx.report.findings, archive);
@@ -75,6 +78,7 @@ export class ExtractContext {
       this.budget = parent.ctx.budget;
       this.depth = parent.ctx.depth + 1;
       this.base = `${archive}!/`;
+      this.nestedPath = parent.path;
     }
   }
 

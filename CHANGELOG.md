@@ -22,6 +22,13 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   the same rules as before (core schema, strict, no merge keys, no tags, no prototype or duplicate keys), with
   one node budget for the whole file. Skill frontmatter stays a single document. Rescanning: oncall-skills and
   claude-skills move from INCOMPLETE to REVIEW.
+- Single gzipped files inside a package (T-E3, T-B3): `types.d.ts.gz`, `data.csv.gz` and the like were
+  INCOMPLETE as an unknown format. A gzip inside a package that is not a tar is now read as one file, named
+  after the gzip without its `.gz` or `.gzip` (never from the gzip header), through the same entry checks,
+  file count, total size, compression ratio and nesting depth as any other entry. The outer input is still an
+  unknown format when it is a gzip of something other than a tar. The gzip file itself is no longer the
+  review `file.unknown-binary` under a gzip extension: its content is analyzed, or reported as not analyzed.
+  Zip files stay a review, since a zip can sit behind a script that runs.
 
 ## 0.2.3 — 2026-12-17
 

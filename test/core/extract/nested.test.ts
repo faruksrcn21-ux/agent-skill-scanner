@@ -42,11 +42,75 @@ describe('nested archives (T-E3)', () => {
 
   it('reports formats it cannot open as not analyzed', () => {
     const sevenZip = new Uint8Array([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4]);
-    const r = extractArchive(tar([{ name: 'x.7z', data: sevenZip }, { name: 'log.gz', data: gzip(enc('plain text, not a tar')) }]));
-    expect(r.findings.map((f) => [f.code, f.untrustedLocation])).toEqual([
-      ['extract.nested-archive', 'x.7z'],
-      ['extract.unknown-format', 'log.gz'],
-    ]);
+    const r = extractArchive(tar([{ name: 'x.7z', data: sevenZip }]));
+    expect(r.findings.map((f) => [f.code, f.untrustedLocation])).toEqual([['extract.nested-archive', 'x.7z']]);
+    expect(r.complete).toBe(false);
+  });
+});
+
+describe('single gzipped files inside a package (T-E3, T-B3)', () => {
+  it('opens a gzipped file as one file named without .gz', () => {
+    const r = extractArchive(tar([{ name: 'types/index.d.ts.gz', data: gzip(enc('export declare const a: 1;')) }]));
+    expect(paths(r)).toEqual(['types/index.d.ts.gz', 'types/index.d.ts.gz!/index.d.ts']);
+    expect(text(r, 'types/index.d.ts.gz!/index.d.ts')).toBe('export declare const a: 1;');
+    expect(codes(r)).toEqual([]);
+    expect(r.complete).toBe(true);
+  });
+
+  it.each([
+    ['data.csv.GZ', 'data.csv'],
+    ['x.gzip', 'x'],
+    ['logs/a.tar.gz', 'a.tar'],
+    ['blob', 'blob'],
+    ['.gz', '.gz'],
+    ['..gz', '..gz'],
+    ['...gzip', '...gzip'],
+    ['a.gz.gz', 'a.gz'],
+    ['v.gz.txt.gz', 'v.gz.txt'],
+    ['dir.gz/x.txt.gz', 'x.txt'],
+  ])('names the content of %s as %s', (name, inner) => {
+    const r = extractArchive(tar([{ name, data: gzip(enc('plain text')) }]));
+    expect(paths(r)).toEqual([name, `${name}!/${inner}`]);
+    expect(r.complete).toBe(true);
+  });
+
+  it('opens an archive inside a gzipped file, within maxArchiveDepth', () => {
+    const r = extractArchive(tar([{ name: 'b.zip.gz', data: gzip(inner) }]));
+    expect(paths(r)).toEqual(['b.zip.gz', 'b.zip.gz!/b.zip', 'b.zip.gz!/b.zip!/pkg/SKILL.md']);
+    const deep = extractArchive(tar([{ name: 'b.zip.gz', data: gzip(inner) }]), resolveLimits({ maxArchiveDepth: 2 }));
+    expect(deep.findings.map((f) => [f.code, f.untrustedLocation])).toEqual([['extract.nested-archive', 'b.zip.gz!/b.zip']]);
+    expect(deep.complete).toBe(false);
+  });
+
+  it('T-B3 stops a gzip bomb by the compression ratio', () => {
+    const r = extractArchive(tar([{ name: 'z.txt.gz', data: gzip(new Uint8Array(1_000_000)) }]), resolveLimits({ ratioFloorBytes: 1000 }));
+    expect(codes(r)).toEqual(['extract.compression-ratio-exceeded']);
+    expect(paths(r)).toEqual(['z.txt.gz']);
+    expect(r.complete).toBe(false);
+  });
+
+  it('T-B2 counts the gzipped content as a file and its bytes against the total', () => {
+    const count = extractArchive(tar([{ name: 'a.txt', data: 'x' }, { name: 'b.txt.gz', data: gzip(enc('y')) }]), resolveLimits({ maxFileCount: 2 }));
+    expect(codes(count)).toEqual(['extract.file-count-exceeded']);
+    const size = extractArchive(tar([{ name: 'b.txt.gz', data: gzip(enc('y'.repeat(990))) }]), resolveLimits({ maxTotalBytes: 1000, ratioFloorBytes: 10_000 }));
+    expect(codes(size)).toEqual(['extract.total-size-exceeded']);
+  });
+
+  it('gives a nested context the path it has inside its parent, and none to the outer one', () => {
+    const seen: (string | undefined)[] = [];
+    const outer = new ExtractContext(resolveLimits(), 1000, (_data, c) => {
+      seen.push(c.nestedPath);
+      if (seen.length === 1) c.entry('x/b.zip', 'file', () => inner);
+    });
+    outer.entry('lib/a.zip', 'file', () => inner);
+    expect(seen).toEqual(['lib/a.zip', 'x/b.zip']);
+    expect(outer.nestedPath).toBeUndefined();
+  });
+
+  it('reports a corrupt gzipped file as incomplete, at its path', () => {
+    const broken = gzip(enc('plain text')).slice(0, 12);
+    const r = extractArchive(tar([{ name: 'x.txt.gz', data: broken }]));
+    expect(r.findings.map((f) => [f.code, f.untrustedLocation])).toEqual([['extract.corrupt', 'x.txt.gz']]);
     expect(r.complete).toBe(false);
   });
 });
