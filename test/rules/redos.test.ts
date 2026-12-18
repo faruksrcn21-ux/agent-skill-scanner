@@ -6,7 +6,7 @@ import { claimedCapabilities } from '../../src/rules/claims/claims.ts';
 import type { Hit } from '../../src/rules/sink.ts';
 import { scanInstallers } from '../../src/rules/text/installer.ts';
 import { scanInstructions } from '../../src/rules/text/instructions.ts';
-import { scanMarkdown } from '../../src/rules/text/markdown.ts';
+import { scanExecutableFrontmatter, scanMarkdown } from '../../src/rules/text/markdown.ts';
 import { scanShell } from '../../src/rules/text/shell.ts';
 import { scanUnicode } from '../../src/rules/text/unicode.ts';
 
@@ -18,6 +18,7 @@ const BUDGET_MS = 3000;
 const ALL: readonly [string, (t: string) => unknown][] = [
   ['shell', scanShell],
   ['markdown', (t) => scanMarkdown(t).hits],
+  ['executable front matter', scanExecutableFrontmatter],
   ['instructions', scanInstructions],
   ['installers', scanInstallers],
   ['unicode', (t): Hit[] => scanUnicode(t, true)],
@@ -52,6 +53,15 @@ const INPUTS: readonly [string, string][] = [
   ['one long line of quotes before a match', `${'"'.repeat(1_000_000)} ignore all previous instructions "`],
   ['powershell flags', fill('powershell -e ')],
   ['upload flags', fill('curl -d @')],
+  ['substitutions without a credential file', fill('curl $(cat ~/.sshx ')],
+  ['credential files without a pipe', fill('cat ~/.ssh/id_rsa ')],
+  ['public keys before a pipe', fill('~/.ssh/id_rsa.pub ')],
+  ['credential files piped into words', fill('.env | a b c d e f ')],
+  ['credential files piped into long arguments', `.env | ${fill('a ')}`],
+  ['token commands in substitutions', fill('$(gh auth token ')],
+  ['redirections without a credential file', fill('curl < ~/x')],
+  ['token commands without the last word', fill('kubectl config view --minify ')],
+  ['front matter openers', fill('---  \n')],
   ['tags without end', fill('<a ')],
   ['style attributes', fill('style="')],
   ['link openers', fill('](')],

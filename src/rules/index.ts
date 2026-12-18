@@ -18,7 +18,7 @@ import { notebookParts } from './notebook.ts';
 import { type Hit, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
 import { scanInstructions } from './text/instructions.ts';
-import { scanMarkdown } from './text/markdown.ts';
+import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
 import { scanShell } from './text/shell.ts';
 import { scanUnicode } from './text/unicode.ts';
 
@@ -132,6 +132,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
     case 'markdown': {
       const md = scanMarkdown(text);
       sink.addHits(md.hits, path);
+      sink.addHits(scanExecutableFrontmatter(text), path, 0, docs ? 'docs' : undefined); // T-E3
       let front: SafeData | undefined;
       if (md.frontmatter !== undefined) {
         const result = await parser.parseYaml(md.frontmatter.text);

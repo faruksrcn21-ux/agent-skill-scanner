@@ -32,6 +32,7 @@ export const RULE_ISSUES = {
   'md.hidden-html': ['T-E7', 'review', 'Markdown hides content with HTML or CSS (display:none, hidden, zero font size).'],
   'md.offscreen-text': ['T-E7', 'review', 'Markdown pushes text off-screen with a long run of whitespace or a very long line.'],
   'md.frontmatter-not-yaml': ['T-A4', 'review', 'Frontmatter is not valid YAML (often an unquoted ": " in a value), so it was read as plain key: value lines; an agent may read it differently, so check its name and description.'],
+  'md.executable-frontmatter': ['T-E3', 'block', 'Markdown opens a ---js front matter block, which gray-matter (used by many skill loaders and documentation tools) runs with eval when it reads the file.'],
   'md.preload-command': ['T-E4', 'review', 'Skill runs a shell command when it is loaded (!`command` syntax).'],
 
   // Commands for the agent or the shell (T-E1, T-E4, T-E5, T-E10).

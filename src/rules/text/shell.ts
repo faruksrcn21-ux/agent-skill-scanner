@@ -20,11 +20,26 @@ const PIPE_TO_CODE_RUNNER = new RegExp(
 const DOWNLOAD_WITH_TARGET = new RegExp(String.raw`\b${DOWNLOAD}\b(?!\s{0,5}\*?\s{0,5}\|)`);
 const WEB_DOWNLOAD_PS = String.raw`\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b`;
 
+/**
+ * A credential file named on its own (the text is lowercased): SSH keys and folder, cloud, package and container
+ * tokens, `.env`. Not a public key (`id_rsa.pub`) and not a longer name (`.env.example`, `.ssh/known_hosts.d`).
+ */
+const SECRET_FILE = String.raw`(?:\.ssh(?:\/[\w.-]{0,100})?|id_(?:rsa|dsa|ecdsa|ed25519)[\w-]{0,50}|\.aws(?:\/credentials)?|\.npmrc|\.netrc|\.pypirc|\.git-credentials|\.docker\/config\.json|\.kube\/config|\.env)(?![\w./-])(?<!\.pub)`;
+/**
+ * A command substitution that names a credential file. Only `$(...)`: backticks also mark inline code in markdown
+ * (`` `cat .env` ``), which this text often is.
+ */
+const SECRET_SUBSTITUTION = String.raw`\$\([^)]{0,200}?${SECRET_FILE}`;
+const UPLOAD_TOOL = /\b(?:curl|wget)\b/;
+
 interface Rule {
   readonly issue: RuleIssue;
   /** Must match somewhere in the command. */
   readonly first: RegExp;
-  /** If set, must also match after the end of the first match, in the same command. Needs the g flag. */
+  /**
+   * If set, must also match after the end of the first match, in the same command. Needs the g flag, or the y
+   * flag to match right where the first match ends.
+   */
   readonly then?: RegExp;
 }
 
@@ -47,6 +62,21 @@ const RULES: readonly Rule[] = [
     issue: 'shell.secret-exfiltration',
     first: /\b(?:curl|wget)\b/,
     then: /\s(?:-d|-f|-t|--data(?:-binary|-raw|-urlencode)?|--form|--upload-file|--post-file)(?:\s{1,5}|=)["']?[^\s"']{0,100}?(?:\.ssh\/|id_rsa|id_ed25519|\.aws\/credentials|\.npmrc|\.netrc|\.pypirc|\.docker\/config|\.kube\/config|\.env(?![\w.-]))/g,
+  },
+  // The file read into the command line (`curl "...?d=$(cat ~/.ssh/id_rsa)"`) or redirected into the upload.
+  {
+    issue: 'shell.secret-exfiltration',
+    first: UPLOAD_TOOL,
+    then: new RegExp(String.raw`${SECRET_SUBSTITUTION}|<\s{0,5}["']?[^\s"'<>|]{0,100}?${SECRET_FILE}`, 'g'),
+  },
+  { issue: 'shell.secret-exfiltration', first: new RegExp(SECRET_SUBSTITUTION), then: new RegExp(UPLOAD_TOOL.source, 'g') },
+  // The file piped into the upload: `cat ~/.ssh/id_rsa | curl --data-binary @- ...`, `base64 .env | gzip | nc ...`.
+  // The upload starts a stage of that pipeline, at most three stages on: a `|` in a markdown table or on a long
+  // line of code is not a pipe into a later `curl`.
+  {
+    issue: 'shell.secret-exfiltration',
+    first: new RegExp(String.raw`${SECRET_FILE}[^|]{0,200}\|`),
+    then: /\s{0,5}(?:[\w.-]{1,30}(?:\s{1,5}[^\s|]{1,100}){0,5}\s{0,5}\|\s{0,5}){0,3}(?:sudo\s{1,5})?(?:curl|wget|nc|ncat|netcat|socat)\b/y,
   },
 ];
 

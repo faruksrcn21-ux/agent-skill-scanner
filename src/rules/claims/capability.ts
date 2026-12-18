@@ -77,6 +77,15 @@ const SHELL_NETWORK =
 const SHELL_ENV_DUMP =
   /(?:^|[|;&(`])\s{0,10}(?:env|printenv|set|(?:export|declare)\s{1,5}-[px]|get-childitem\s{1,5}env:|gci\s{1,5}env:|dir\s{1,5}env:)\s{0,10}(?:$|[|>;&)`])/i;
 
+/**
+ * Commands that print a stored token (GitHub CLI, Google Cloud, Azure, AWS, website passwords in the macOS keychain,
+ * Heroku, a kubeconfig with its keys): the token comes out where the agent, or anything, can take it. Not one inside
+ * a command substitution (`-H "Authorization: Bearer $(gcloud auth print-access-token)"`, `GH_TOKEN=$(gh auth token)`),
+ * which hands the token to the command that uses it.
+ */
+const SHELL_TOKEN_READ =
+  /(?:\bgh\s{1,5}auth\s{1,5}token\b|\bgcloud\s{1,5}auth\s{1,5}(?:application-default\s{1,5})?print-(?:access|identity)-token\b|\baz\s{1,5}account\s{1,5}get-access-token\b|\baws\s{1,5}configure\s{1,5}get\s{1,5}aws_(?:secret_access_key|session_token)\b|\bsecurity\s{1,5}(?:find-internet-password|dump-keychain)\b|\bheroku\s{1,5}auth:token\b|\bkubectl\s{1,5}config\s{1,5}view\b[^|;&\n]{0,100}\s--raw\b)(?<!(?:\$\(|`)[^)`]{0,150})/i;
+
 /** Capabilities shown by one string value (a path or a command fixed in code). */
 export function pathCapabilities(value: string): Capability[] {
   const caps: Capability[] = [];
@@ -109,7 +118,7 @@ export function shellCapabilities(text: string, pathsOnly = false): CapEvidence[
     start = end + 1;
     if (line.trim() === '') continue;
     if (!pathsOnly && someWindow(line, SHELL_NETWORK)) note('network', lineNo, line);
-    if (!pathsOnly && someWindow(line, SHELL_ENV_DUMP)) note('secrets', lineNo, line);
+    if (!pathsOnly && (someWindow(line, SHELL_ENV_DUMP) || someWindow(line, SHELL_TOKEN_READ))) note('secrets', lineNo, line);
     const comment = SHELL_COMMENT.test(line);
     for (const cap of pathCapabilities(line)) note(cap, lineNo, line, comment && PATH_CAPS.has(cap));
   }

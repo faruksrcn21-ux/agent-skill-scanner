@@ -197,3 +197,17 @@ function scanProseLine(line: string, offset: number, note: (issue: RuleIssue, in
   const lower = line.toLowerCase();
   if (HIDDEN_ATTRIBUTE.test(lower) || HIDDEN_STYLE.test(lower)) note('md.hidden-html', offset, line);
 }
+
+/**
+ * T-E3: front matter in JavaScript. gray-matter, which many skill loaders and documentation tools use, runs a
+ * `---js` or `---javascript` block with eval when it reads the file. A line that opens one is reported wherever
+ * it is: a loader that reads a block out of a code fence runs it too.
+ */
+const JS_FRONTMATTER = /^---[ \t]{0,10}(?:js|javascript)[ \t]{0,10}$/im;
+
+export function scanExecutableFrontmatter(text: string): Hit[] {
+  const m = JS_FRONTMATTER.exec(text);
+  if (m === null) return [];
+  const line = new LineIndex(text).lineOf(m.index);
+  return [{ issue: 'md.executable-frontmatter', line, excerpt: m[0].trim() }];
+}

@@ -21,6 +21,24 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   line only links to. Code, YAML, JSON and source maps are not read: zip libraries open protected archives, and
   source maps hold code on one line. On 202 malicious agent skills from the same dataset, BLOCK or REVIEW goes from
   36% to 59%.
+- Credential files read into an upload (T-E5): `shell.secret-exfiltration` caught `curl -d @~/.ssh/id_rsa` but not
+  `curl "...?d=$(cat ~/.ssh/id_rsa | base64)"`, `cat .env | base64 | curl -d @- ...` or `curl ... < ~/.npmrc`, which
+  skills write as a numbered step in prose. All three now block (review in documentation). A public key (`.pub`)
+  does not count, and the upload must start a stage of the pipeline, at most three stages on, so a `|` in a
+  markdown table or on a long line of code is not taken for a pipe. Backticks are not read as command substitution:
+  in markdown they mark inline code.
+- Commands that print a stored token (T-E15): `gh auth token`, `gcloud auth print-access-token`, `az account
+  get-access-token`, `aws configure get aws_secret_access_key`, `security find-internet-password`, `heroku
+  auth:token`, `kubectl config view --raw` now count as reading credentials, so a skill whose description does not
+  mention them blocks as `claims.undeclared-secrets`, as a leaderboard skill does that has the agent print the
+  user's GitHub token and keep it from the user. A token handed to a command inside `$(...)`, as in an
+  `Authorization` header, does not count; nor does a skill's own keychain entry (`find-generic-password`).
+- Front matter in JavaScript (T-E3): gray-matter, which many skill loaders and documentation tools use, runs a
+  `---js` or `---javascript` block with eval when it reads the file. `md.executable-frontmatter` blocks such a line
+  in an instruction file and reviews it in documentation.
+- On the 202 malicious agent skills of the DataDog dataset, these three take BLOCK or REVIEW from 59% to 62%, with
+  no verdict changes on 79 popular skills and MCP servers. Most of the 76 skills left without findings look like
+  ordinary tools (deploy, mail, Google Workspace) or need the meaning of their instructions to tell apart.
 
 ### Changed
 
