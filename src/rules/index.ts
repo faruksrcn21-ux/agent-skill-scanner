@@ -16,6 +16,7 @@ import { isRequirementsFile, packageDeps, requirementsDeps } from './deps.ts';
 import { isJsoncFile, stripJsonc } from './jsonc.ts';
 import { notebookParts } from './notebook.ts';
 import { type Hit, RuleSink } from './sink.ts';
+import { scanInstallers } from './text/installer.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanMarkdown } from './text/markdown.ts';
 import { scanShell } from './text/shell.ts';
@@ -43,6 +44,7 @@ interface Context {
  * agent memory files, slash commands and subagent definitions are instructions, as is every non-markdown file.
  */
 const INSTRUCTION_MD = /(?:^|\/)(?:skill|claude|agents|gemini)\.mdx?$|(?:^|\/)(?:commands|agents)\//i;
+const SOURCE_MAP = /\.map$/i;
 const isDocumentation = (path: string, kind: string): boolean => kind === 'markdown' && !INSTRUCTION_MD.test(path);
 
 function addEvidence(ctx: Context, path: string, caps: readonly CapEvidence[], lines: boolean, docs = false): void {
@@ -77,6 +79,7 @@ async function analyzeNotebook(ctx: Context, path: string, text: string): Promis
   sink.addHits(withoutLines(scanInstructions(`${parts.text}\n\n${parts.python}`)), path);
   sink.addHits(withoutLines(scanMarkdown(parts.text).hits), path);
   sink.addHits(withoutLines(scanShell(`${parts.shell}\n${parts.text}\n${parts.python}`)), path);
+  sink.addHits(withoutLines(scanInstallers(parts.text)), path);
   addEvidence(ctx, path, shellCapabilities(parts.shell), false);
   if (parts.python.trim() !== '') await analyzeCode(ctx, path, parts.python, 'python', false);
 }
@@ -110,6 +113,9 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // documentation they are a review: install guides show such commands to people.
   const docs = isDocumentation(path, kind);
   sink.addHits(scanShell(text), path, 0, docs ? 'docs' : undefined);
+  // T-E4: programs fetched and run by hand. Prose only: code that opens a protected archive, as zip libraries do,
+  // is behavior for the code rules, and JSON and source maps (read as text) hold code and readmes on one line.
+  if (!isCode && !SOURCE_MAP.test(path)) sink.addHits(scanInstallers(text), path, 0, docs ? 'docs' : undefined);
 
   const parsed = async (outcome: Promise<ParseOutcome>): Promise<SafeData | undefined> => {
     const result = await outcome;

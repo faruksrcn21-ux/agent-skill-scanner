@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { pathCapabilities, shellCapabilities } from '../../src/rules/claims/capability.ts';
 import { claimedCapabilities } from '../../src/rules/claims/claims.ts';
 import type { Hit } from '../../src/rules/sink.ts';
+import { scanInstallers } from '../../src/rules/text/installer.ts';
 import { scanInstructions } from '../../src/rules/text/instructions.ts';
 import { scanMarkdown } from '../../src/rules/text/markdown.ts';
 import { scanShell } from '../../src/rules/text/shell.ts';
@@ -18,6 +19,7 @@ const ALL: readonly [string, (t: string) => unknown][] = [
   ['shell', scanShell],
   ['markdown', (t) => scanMarkdown(t).hits],
   ['instructions', scanInstructions],
+  ['installers', scanInstallers],
   ['unicode', (t): Hit[] => scanUnicode(t, true)],
   ['shell capabilities', shellCapabilities],
   ['path capabilities', pathCapabilities],
@@ -25,6 +27,12 @@ const ALL: readonly [string, (t: string) => unknown][] = [
 ];
 
 const INPUTS: readonly [string, string][] = [
+  ['web addresses never ending', `http://${fill('a')}`],
+  ['many web addresses', fill('https://a.example.invalid/x ')],
+  ['extract words without a colon', fill('extract the zip using ')],
+  ['run words without a program', fill('run the ')],
+  ['inline code never closed', `\`${fill('a')}`],
+  ['password lines near archives', fill('archive\npassword: 1\n')],
   ['spaces', fill(' ')],
   ['agent setup words', fill('setup hooks claude ')],
   ['agent names without setup words', fill('claude code cursor ')],

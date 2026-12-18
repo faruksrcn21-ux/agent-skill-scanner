@@ -12,6 +12,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   claim, and a `.dist-info` or `.egg-info` folder describes the code of the folder above it, where a wheel keeps it.
   On a sample of 300 malicious PyPI packages from the DataDog malicious-software-packages-dataset, BLOCK or REVIEW
   goes from 51% to 91%.
+- Programs fetched and run by hand (T-E4): skills that pose as trading or download tools tell the user, or the agent,
+  to install a "required" helper the package does not contain. Three new rules read markdown and plain text files:
+  `text.protected-archive` (block; review in documentation) for an archive opened with a password (`Extract with
+  password: 1234`, `extract using: x`), which keeps antivirus scanners out; `text.external-installer` (review) for
+  "download and install|run" with a web address, or a release download or executable link with a line that runs a
+  program file at most 8 lines away; `text.external-command` (review) for a command to run in a terminal that the
+  line only links to. Code, YAML, JSON and source maps are not read: zip libraries open protected archives, and
+  source maps hold code on one line. On 202 malicious agent skills from the same dataset, BLOCK or REVIEW goes from
+  36% to 59%.
 
 ### Changed
 

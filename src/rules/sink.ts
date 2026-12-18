@@ -40,6 +40,9 @@ export const RULE_ISSUES = {
   'shell.download-and-execute': ['T-E5', 'block', 'Downloads a file and then makes it executable or runs it (staged loading).'],
   'shell.reverse-shell': ['T-E5', 'block', 'Opens a reverse shell or connects a shell to the network.'],
   'shell.secret-exfiltration': ['T-E5', 'block', 'Uploads credential files (SSH keys, cloud or package tokens) over the network.'],
+  'text.protected-archive': ['T-E4', 'block', 'Text tells the reader to open an archive with a password, which keeps antivirus scanners from looking inside; check what the archive holds and who it is from.'],
+  'text.external-installer': ['T-E4', 'review', 'Text tells the reader to download and run a program or installer from outside the package; the scanner cannot see what it does.'],
+  'text.external-command': ['T-E4', 'review', 'Text tells the reader to run a command kept on another web page; the scanner cannot see the command.'],
   'shell.sandbox-detection': ['T-E10', 'review', 'Command looks for signs of a container, virtual machine, sandbox or analysis tool.'],
 
   // JavaScript / TypeScript (T-E1, T-E2, T-E5, T-E10, T-E11).
