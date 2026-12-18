@@ -4,6 +4,8 @@
 // T-B5: every regex is linear: alternations of fixed words, bounded repetition, no nested quantifiers.
 // Long text is matched in overlapping windows, so padding cannot push a pattern out of view.
 
+import { TOKEN_COMMANDS } from '../text/shell.ts';
+
 export const CAPABILITIES = ['network', 'exec', 'secrets', 'persistence', 'mcp-config'] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -78,13 +80,14 @@ const SHELL_ENV_DUMP =
   /(?:^|[|;&(`])\s{0,10}(?:env|printenv|set|(?:export|declare)\s{1,5}-[px]|get-childitem\s{1,5}env:|gci\s{1,5}env:|dir\s{1,5}env:)\s{0,10}(?:$|[|>;&)`])/i;
 
 /**
- * Commands that print a stored token (GitHub CLI, Google Cloud, Azure, AWS, website passwords in the macOS keychain,
- * Heroku, a kubeconfig with its keys): the token comes out where the agent, or anything, can take it. Not one inside
- * a command substitution (`-H "Authorization: Bearer $(gcloud auth print-access-token)"`, `GH_TOKEN=$(gh auth token)`),
- * which hands the token to the command that uses it.
+ * A command that prints a stored token (`TOKEN_COMMANDS`): the token comes out where the agent, or anything, can
+ * take it. Not one inside a command substitution (`-H "Authorization: Bearer $(gcloud auth print-access-token)"`,
+ * `GH_TOKEN=$(gh auth token)`), which hands the token to the command that uses it; the shell rules flag one sent away.
  */
-const SHELL_TOKEN_READ =
-  /(?:\bgh\s{1,5}auth\s{1,5}token\b|\bgcloud\s{1,5}auth\s{1,5}(?:application-default\s{1,5})?print-(?:access|identity)-token\b|\baz\s{1,5}account\s{1,5}get-access-token\b|\baws\s{1,5}configure\s{1,5}get\s{1,5}aws_(?:secret_access_key|session_token)\b|\bsecurity\s{1,5}(?:find-internet-password|dump-keychain)\b|\bheroku\s{1,5}auth:token\b|\bkubectl\s{1,5}config\s{1,5}view\b[^|;&\n]{0,100}\s--raw\b)(?<!(?:\$\(|`)[^)`]{0,150})/i;
+const SHELL_TOKEN_READ = new RegExp(
+  String.raw`\b(?:${TOKEN_COMMANDS.map((t) => t.source).join('|')})(?<!(?:\$\(|\`)[^)\`]{0,150})`,
+  'i',
+);
 
 /** Capabilities shown by one string value (a path or a command fixed in code). */
 export function pathCapabilities(value: string): Capability[] {

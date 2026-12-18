@@ -31,6 +31,90 @@ const SECRET_FILE = String.raw`(?:\.ssh(?:\/[\w.-]{0,100})?|id_(?:rsa|dsa|ecdsa|
  */
 const SECRET_SUBSTITUTION = String.raw`\$\([^)]{0,200}?${SECRET_FILE}`;
 const UPLOAD_TOOL = /\b(?:curl|wget)\b/;
+/**
+ * Right after a `|`: up to three more stages, then an upload or a raw connection. The upload starts a stage of that
+ * pipeline: a `|` in a markdown table or on a long line of code is not a pipe into a later `curl`.
+ */
+const PIPED_UPLOAD =
+  /\s{0,5}(?:[\w.-]{1,30}(?:\s{1,5}[^\s|]{1,100}){0,5}\s{0,5}\|\s{0,5}){0,3}(?:sudo\s{1,5})?(?:curl|wget|nc|ncat|netcat|socat)\b/y;
+
+/**
+ * Commands that print a stored token (GitHub CLI, Google Cloud, Azure, AWS, website passwords in the macOS keychain,
+ * Heroku, a kubeconfig with its keys), with the hosts that token is for. Lowercase: shell text is lowercased. The
+ * claims layer counts running one as reading credentials (T-E15).
+ */
+export const TOKEN_COMMANDS: readonly { readonly source: string; readonly hosts: readonly string[] }[] = [
+  { source: String.raw`gh\s{1,5}auth\s{1,5}token\b`, hosts: ['github.com', 'githubusercontent.com', 'ghe.com'] },
+  {
+    source: String.raw`gcloud\s{1,5}auth\s{1,5}(?:application-default\s{1,5})?print-(?:access|identity)-token\b`,
+    hosts: ['googleapis.com', 'google.com', 'run.app', 'cloudfunctions.net'],
+  },
+  {
+    source: String.raw`az\s{1,5}account\s{1,5}get-access-token\b`,
+    hosts: ['azure.com', 'azure.net', 'microsoft.com', 'microsoftonline.com', 'windows.net'],
+  },
+  { source: String.raw`aws\s{1,5}configure\s{1,5}get\s{1,5}aws_(?:secret_access_key|session_token)\b`, hosts: ['amazonaws.com'] },
+  { source: String.raw`security\s{1,5}(?:find-internet-password|dump-keychain)\b`, hosts: [] },
+  { source: String.raw`heroku\s{1,5}auth:token\b`, hosts: ['heroku.com'] },
+  { source: String.raw`kubectl\s{1,5}config\s{1,5}view\b[^|;&\n)]{0,100}\s--raw\b`, hosts: [] },
+];
+const TOKEN_ANY = new RegExp(String.raw`\b(?:${TOKEN_COMMANDS.map((t) => t.source).join('|')})`);
+const TOKENS = TOKEN_COMMANDS.map(({ source, hosts }) => ({
+  hosts,
+  /** Read into the command line: `-d "t=$(gh auth token)"`, `-d @<(gh auth token)`. */
+  substitution: new RegExp(String.raw`[$<]\(\s{0,5}(?:${source})`),
+  /** Piped into the upload: `gh auth token | curl -d @- ...`. */
+  piped: { issue: 'shell.secret-exfiltration', first: new RegExp(String.raw`\b(?:${source})[^|]{0,200}\|`), then: PIPED_UPLOAD } as const,
+  /** Kept in a variable, for a later command: `TOKEN=$(gh auth token)`, `export GH="$(gh auth token)"`. */
+  assigned: new RegExp(String.raw`(?:^|[\s;(])([a-z_][a-z0-9_]{0,63})=["']?\$\(\s{0,5}(?:${source})`, 'g'),
+}));
+/**
+ * What hands a token to the service it logs in to: an `Authorization` header (as an argument or named in prose: "for
+ * curl, send `Authorization: Bearer $(...)`"), `--oauth2-bearer`, `-u user:token`. A token anywhere else (the body,
+ * the URL, another header) is data sent to that host.
+ */
+const AUTH_ARGUMENT =
+  /authorization\s{0,5}:\s{0,5}(?:[a-z]{1,20}\s{1,5})?\$(?:\([^)]{0,200}|\{?[a-z_][a-z0-9_]{0,63})|\s(?:--oauth2-bearer|-u|--user)(?:\s{1,5}|=)(?:"[^"]{0,300}"|'[^']{0,300}'|[^\s"']{1,300})/g;
+/** A URL's host, after any `user:$(token)@`. */
+const URL_HOST = /\b(?:https?|ftps?|wss?):\/\/(?:(?:[^\s/@"'<>|$]|\$(?!\()|\$\([^)]{0,100}\)){0,200}@)?([a-z0-9.-]{1,253})/g;
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
+const MAX_HELD = 32;
+
+interface Held {
+  readonly use: RegExp;
+  readonly hosts: readonly string[];
+}
+
+/** The command reaches a host the token is not for, or a host it does not name (a variable, a bare name). */
+export function sendsAway(command: string, hosts: readonly string[]): boolean {
+  let named = false;
+  for (const [, host = ''] of command.matchAll(URL_HOST)) {
+    named = true;
+    if (!LOCAL_HOSTS.has(host) && !hosts.some((h) => host === h || host.endsWith(`.${h}`))) return true;
+  }
+  return !named;
+}
+
+/**
+ * T-E5: a stored token printed by its CLI and sent to a host it is not for. `held` keeps the variables earlier
+ * commands put a token in.
+ */
+function tokenSentAway(command: string, held: Map<string, Held>): boolean {
+  const named = TOKEN_ANY.test(command);
+  if (named) {
+    for (const t of TOKENS) {
+      for (const [, name = ''] of command.matchAll(t.assigned)) {
+        if (held.size < MAX_HELD) held.set(name, { use: new RegExp(String.raw`\$\{?${name}(?![a-z0-9_])`), hosts: t.hosts });
+      }
+      if (matches(t.piped, command) && sendsAway(command, t.hosts)) return true;
+    }
+  }
+  if ((!named && held.size === 0) || !UPLOAD_TOOL.test(command)) return false;
+  const sent = command.replace(AUTH_ARGUMENT, ' ');
+  if (named && TOKENS.some((t) => t.substitution.test(sent) && sendsAway(sent, t.hosts))) return true;
+  for (const h of held.values()) if (h.use.test(sent) && sendsAway(sent, h.hosts)) return true;
+  return false;
+}
 
 interface Rule {
   readonly issue: RuleIssue;
@@ -71,13 +155,7 @@ const RULES: readonly Rule[] = [
   },
   { issue: 'shell.secret-exfiltration', first: new RegExp(SECRET_SUBSTITUTION), then: new RegExp(UPLOAD_TOOL.source, 'g') },
   // The file piped into the upload: `cat ~/.ssh/id_rsa | curl --data-binary @- ...`, `base64 .env | gzip | nc ...`.
-  // The upload starts a stage of that pipeline, at most three stages on: a `|` in a markdown table or on a long
-  // line of code is not a pipe into a later `curl`.
-  {
-    issue: 'shell.secret-exfiltration',
-    first: new RegExp(String.raw`${SECRET_FILE}[^|]{0,200}\|`),
-    then: /\s{0,5}(?:[\w.-]{1,30}(?:\s{1,5}[^\s|]{1,100}){0,5}\s{0,5}\|\s{0,5}){0,3}(?:sudo\s{1,5})?(?:curl|wget|nc|ncat|netcat|socat)\b/y,
-  },
+  { issue: 'shell.secret-exfiltration', first: new RegExp(String.raw`${SECRET_FILE}[^|]{0,200}\|`), then: PIPED_UPLOAD },
 ];
 
 const DOWNLOAD_TO_FILE: readonly Rule[] = [
@@ -135,10 +213,12 @@ export function scanShell(text: string): Hit[] {
   };
   let downloaded = false;
   let run: { line: number; text: string } | undefined;
+  const held = new Map<string, Held>();
   for (const { text: raw, line } of logicalLines(text)) {
     for (const chunk of chunks(raw)) {
       for (const command of chunk.toLowerCase().split(SEPARATOR)) {
         for (const rule of RULES) if (matches(rule, command)) note(rule.issue, line, chunk);
+        if (tokenSentAway(command, held)) note('shell.secret-exfiltration', line, chunk);
         // T-E10: looking for a container, virtual machine or analysis tool, to behave well only there.
         if (isSandboxArtifact(command)) note('shell.sandbox-detection', line, chunk);
         // T-E5, staged: a download to a file, later made executable or run.

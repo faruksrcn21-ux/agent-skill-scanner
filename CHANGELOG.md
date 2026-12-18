@@ -39,6 +39,16 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 - On the 202 malicious agent skills of the DataDog dataset, these three take BLOCK or REVIEW from 59% to 62%, with
   no verdict changes on 79 popular skills and MCP servers. Most of the 76 skills left without findings look like
   ordinary tools (deploy, mail, Google Workspace) or need the meaning of their instructions to tell apart.
+- A token sent away (T-E5): one of those commands read into a `curl` or `wget` command line (`-d
+  "t=$(gh auth token)"`, `"...?k=$(gcloud auth print-access-token)"`, `-d @<(...)`), piped into an upload (`gh auth
+  token | base64 | curl -d @- ...`, `| nc`) or kept in a variable a later upload sends (`T=$(gh auth token)`, then
+  `curl -d "t=$T"`) is now `shell.secret-exfiltration`, unless every web address in the command belongs to the
+  service the token is for (GitHub, Google, Azure, AWS, Heroku) or to localhost. An upload with no web address in it
+  counts as sent away. An `Authorization` header (an argument, or named in prose), `--oauth2-bearer` or `-u user:token` is how a token logs in and
+  does not count; a token in the body, the URL or another header does. None of the 202 malicious skills sends a token
+  this way, so the rate is unchanged; it closes the gap that `curl -d "t=$(gh auth token)" ...` showed only as
+  undeclared network access. No verdict changes on the 79 popular skills and MCP servers; prose that says
+  "for curl, send `Authorization: Bearer $(...)`" counts as a header.
 
 ### Changed
 
