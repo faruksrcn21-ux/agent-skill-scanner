@@ -106,6 +106,29 @@ describe('getBytes over a fake transport', () => {
     expect(asked).toHaveLength(MAX_REDIRECTS + 1);
   });
 
+  it('sends a body as a POST and returns the answer', async () => {
+    const sent: (string | undefined)[] = [];
+    const transport: Transport = async (_url, _signal, body) => {
+      sent.push(body === undefined ? undefined : new TextDecoder().decode(body));
+      return reply(200, chunks('{"results":[]}'));
+    };
+    expect(text(await getBytes('https://registry.example.invalid/q', POLICY, transport, enc('{"queries":[]}')))).toBe('{"results":[]}');
+    expect(text(await getBytes('https://registry.example.invalid/q', POLICY, transport))).toBe('{"results":[]}');
+    expect(sent).toEqual(['{"queries":[]}', undefined]);
+  });
+
+  it('does not follow a redirect of a POST, even to a known host (T-D2)', async () => {
+    const { transport, asked } = fake({ 'https://registry.example.invalid/q': () => reply(307, chunks(), 'https://files.example.invalid/q') });
+    expect(await getBytes('https://registry.example.invalid/q', POLICY, transport, enc('{}'))).toEqual({ issue: 'redirect-refused' });
+    expect(asked).toEqual(['https://registry.example.invalid/q']);
+  });
+
+  it('refuses a POST to a URL outside the policy without asking the transport', async () => {
+    const { transport, asked } = fake({});
+    expect(await getBytes('https://evil.example.invalid/q', POLICY, transport, enc('{}'))).toEqual({ issue: 'url-refused' });
+    expect(asked).toEqual([]);
+  });
+
   it('reports 404 as not found and other statuses as failed', async () => {
     const { transport } = fake({
       'https://registry.example.invalid/missing': () => reply(404),
@@ -238,5 +261,14 @@ describe('httpsTransport with a hostile resolver (T-D3)', () => {
     expect(await getBytes('https://registry.npmjs.org/x', policy, transport)).toEqual({ issue: 'address-refused' });
     expect(asked).toEqual(['registry.npmjs.org']);
     expect(system).toEqual([]);
+  });
+
+  it('refuses a private answer for a POST too', async () => {
+    vi.spyOn(dns, 'lookup').mockImplementation((() => {
+      throw new Error('system DNS during the test');
+    }) as never);
+    const transport = httpsTransport((_host, _opts, cb) => cb(null, [{ address: '10.0.0.1', family: 4 }]));
+    const policy = { hosts: new Set(['api.osv.dev']), maxBytes: 100, timeoutMs: 5_000 };
+    expect(await getBytes('https://api.osv.dev/v1/querybatch', policy, transport, enc('{"queries":[]}'))).toEqual({ issue: 'address-refused' });
   });
 });

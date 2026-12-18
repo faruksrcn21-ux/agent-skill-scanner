@@ -14,9 +14,10 @@ const THIS_FILE = fileURLToPath(import.meta.url);
 const URL_HOST = /\b(?:https?|wss?|ftp):\/\/(?:[^\s/@'"`]{1,200}@)?([A-Za-z0-9.-]{1,253})(?![A-Za-z0-9.-]|:[^0-9/])/g;
 /**
  * Hosts that appear as expected values of our own checks, never as fixture targets: the registry hosts of the
- * --online download (T-D2), which the tests only ever reach through a fake transport.
+ * --online download (T-D2) and the OSV host of --osv (T-E13), which the tests only ever reach through a fake
+ * transport.
  */
-const ALLOWED = new Set(['registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
+const ALLOWED = new Set(['registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', 'api.osv.dev']);
 
 /**
  * Non-public IP literals (loopback, private, link-local) are allowed too: the download tests check that they

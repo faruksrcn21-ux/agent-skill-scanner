@@ -2,7 +2,8 @@
 // returns the verdict's exit code. Any failure, including a usage error, is exit code 3: a script that checks
 // for 0 never passes by accident. Error texts are fixed; they never quote exceptions, which may carry scanned
 // content (T-G1). Nothing is sent over the network unless the target is a registry package (npm:, pypi:) and
-// --online is given: both are needed, so a package name from an untrusted list cannot start a download alone.
+// --online is given (both are needed, so a package name from an untrusted list cannot start a download alone), or
+// --osv is given: then the names and versions of the package and its dependencies go to api.osv.dev (T-E13).
 import { parseArgs } from 'node:util';
 import { extractArchive } from '../core/extract/index.ts';
 import { type LocalResult, readLocal } from '../core/extract/local.ts';
@@ -11,8 +12,10 @@ import { createParser } from '../core/parse/index.ts';
 import { decide, type LayerResult, runLayer } from '../core/verdict/index.ts';
 import { buildReport, renderJson, renderText, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
 import type { Transport } from '../fetch/http.ts';
+import { checkOsv } from '../fetch/osv.ts';
 import { fetchPackage } from '../fetch/registry.ts';
 import { isRegistryTarget, type PackageSpec, parseSpec } from '../fetch/spec.ts';
+import { collectCoordinates } from '../rules/coordinates.ts';
 import { analyzeFiles } from '../rules/index.ts';
 
 export interface CliIo {
@@ -36,13 +39,18 @@ export const USAGE = `Usage: ${TOOL_NAME} [options] <path>
 
 Checks an agent skill or MCP server package before install. <path> is a directory, an archive
 (zip, tar, tar.gz; recognized by content) or a single file. Nothing is executed or installed,
-and nothing is sent over the network.
+and nothing is sent over the network unless one of the two options below asks for it.
 
-With --online, a package can be downloaded from npm or PyPI and scanned. This is the only
-network access: HTTPS to the registry, checked against the registry's published hash.
+With --online, a package can be downloaded from npm or PyPI and scanned: HTTPS to the
+registry, checked against the registry's published hash.
+
+With --osv, the package and the packages it bundles or depends on (package.json,
+package-lock.json, requirements files, Python package metadata) are looked up in OSV's list of
+known malicious packages. Their names and versions are sent to api.osv.dev; nothing else is.
 
 Options:
   --online       Allow downloading an npm: or pypi: target
+  --osv          Look up the package and its dependencies in OSV (sends their names to api.osv.dev)
   --json         Print the report as JSON
   --no-color     Do not color the text report
   -h, --help     Show this help
@@ -59,6 +67,8 @@ export const INTERNAL_ERROR = 'INCOMPLETE: internal error; the scan did not fini
 
 /** One request may take at most this long; the scan's own time limit still applies to the whole run. */
 const FETCH_TIMEOUT_MS = 60_000;
+/** The whole OSV lookup, every request included. */
+const OSV_TIMEOUT_MS = 120_000;
 
 type Target = { readonly path: string; readonly kind: ScanKind };
 type ScanKind = LocalResult['kind'] | 'npm' | 'pypi';
@@ -66,6 +76,7 @@ type ScanKind = LocalResult['kind'] | 'npm' | 'pypi';
 async function scan(
   target: string,
   spec: PackageSpec | null,
+  osv: boolean,
   limits: Limits,
   options: CliOptions,
 ): Promise<{ layers: LayerResult[]; shown: Target }> {
@@ -112,6 +123,16 @@ async function scan(
     const parser = createParser(limits, deadline);
     try {
       layers.push(await runLayer('rules', () => analyzeFiles(read, parser, { limits, deadline })));
+      if (osv) {
+        layers.push(
+          await runLayer('osv', async () =>
+            checkOsv(await collectCoordinates(read, parser), {
+              timeoutMs: Math.min(OSV_TIMEOUT_MS, deadline.remainingMs()),
+              ...(options.transport === undefined ? {} : { transport: options.transport }),
+            }),
+          ),
+        );
+      }
     } finally {
       await parser.close();
     }
@@ -129,6 +150,7 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
       options: {
         json: { type: 'boolean' },
         online: { type: 'boolean' },
+        osv: { type: 'boolean' },
         'no-color': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
@@ -167,7 +189,7 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
   }
 
   try {
-    const { layers, shown } = await scan(target, spec, options.limits ?? DEFAULT_LIMITS, options);
+    const { layers, shown } = await scan(target, spec, values.osv === true, options.limits ?? DEFAULT_LIMITS, options);
     const report = buildReport(decide(layers), shown);
     io.out(values.json === true ? renderJson(report) : renderText(report, { color: io.color && values['no-color'] !== true }));
     return report.exit_code;

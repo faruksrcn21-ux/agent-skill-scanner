@@ -24,8 +24,8 @@ false alarms we fixed: [scan report](docs/scan-report-2026-12.md).
   Python is parsed with tree-sitter compiled to WebAssembly, so no Python interpreter is started. Parsing runs
   in isolated worker threads with an empty environment and memory limits.
 - **No network by default, no telemetry.** Scanning a local path makes no network request; a test checks this
-  on every build. The only network access is downloading a registry package, and only when you ask for it with
-  both an `npm:`/`pypi:` target and `--online` (see below).
+  on every build. Network access happens only when you ask for it: downloading a registry package (an
+  `npm:`/`pypi:` target and `--online`), or looking up known malicious packages in OSV (`--osv`), see below.
 - **Archives are read in memory.** Zip and tar archives are unpacked without writing to disk. Absolute paths,
   `..` paths, links, device files, zip bombs and similar tricks are rejected.
 - **Fail closed.** Any error, timeout or exceeded limit gives `INCOMPLETE` (exit code 3), never `NO FINDINGS`.
@@ -82,6 +82,7 @@ agent-skill-scanner --online pypi:<name>[==<version>]
 | Option          | Meaning                                       |
 | --------------- | --------------------------------------------- |
 | `--online`      | Allow downloading an `npm:` or `pypi:` target |
+| `--osv`         | Look up the package and its dependencies in OSV's list of known malicious packages |
 | `--json`        | Print the report as JSON                      |
 | `--no-color`    | Do not color the text report                  |
 | `-h, --help`    | Show help                                     |
@@ -108,6 +109,30 @@ required, so a package name from an untrusted list cannot start a download on it
 - **PyPI file:** the pure-Python wheel (`py3-none-any`) that pip and uvx install, or the source package when
   there is none. A release with only platform-specific wheels is `INCOMPLETE`.
 - No proxy support, no private registries, no credentials. Any download failure is `INCOMPLETE`.
+
+### Known malicious packages (OSV)
+
+```sh
+agent-skill-scanner --osv ./some-mcp-server
+agent-skill-scanner --online --osv npm:@scope/some-mcp-server@1.2.0
+```
+
+The scanner never installs dependencies, so their code is not scanned. With `--osv`, the package itself, the
+packages it bundles and its dependencies are looked up in [OSV](https://osv.dev), which carries the OpenSSF
+malicious-packages data. A `MAL` advisory is `BLOCK` (`osv.malicious-package`); known vulnerabilities (CVE,
+GHSA) are not malware and do not count.
+
+- **What is read:** `package.json` (the package and its dependencies, devDependencies included),
+  `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 or 3), `requirements*.txt`, and Python
+  package metadata (`PKG-INFO`, a wheel's `METADATA`). Not yet `pyproject.toml` dependencies. A Unity package's
+  `package.json` is skipped: Unity resolves those dependencies from its own registry, not npm.
+- **Versions:** a dependency with a fixed version (a lockfile, `==`, an exact npm version) is looked up with it.
+  One with a range (`^1.2.0`) is `BLOCK` only when every version of the package is listed as malicious: popular
+  packages have had a few versions hijacked, and a range does not say those are installed. Commit a lockfile for
+  an exact answer.
+- **What is sent:** the names and versions of those packages, to `api.osv.dev` over HTTPS, and nothing else.
+  Names of private packages go there too: do not use `--osv` on code whose dependency names are secret.
+- **Fail closed:** a failed request, an unexpected answer or more than 5000 packages is `INCOMPLETE`.
 
 ### Exit codes
 
@@ -183,7 +208,7 @@ notebooks and code blocks inside markdown are analyzed too.
   name squatting (T-E12 to T-E14) are planned for later versions.
 - Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
   declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
-  `setup.py`, and no list of known malicious packages is consulted.
+  `setup.py`. Known malicious dependencies are found only with `--osv`, and only those already in OSV.
 - Default limits: 5 MiB per file, 5000 files, 200 MiB in total, 5 minutes per scan. Anything over a limit is
   reported as `INCOMPLETE`, not skipped silently.
 

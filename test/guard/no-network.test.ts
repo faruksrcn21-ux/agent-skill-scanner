@@ -1,8 +1,9 @@
 // T-D4, T-J1: by default the scanner makes no network request and sends no telemetry.
 // Three guards: ESLint rules (checked here so a config change cannot disable them), a text scan of src/,
 // and a full CLI scan with every network entry point of this process replaced by a recorder.
-// The one exception is src/fetch/, the registry download that runs only for an npm:/pypi: target given
-// together with --online (T-D1–D3): it may import node:https, node:dns and node:net, nothing else.
+// The one exception is src/fetch/: the registry download that runs only for an npm:/pypi: target given
+// together with --online (T-D1–D3), and the OSV lookup that runs only with --osv (T-E13). It may import
+// node:https, node:dns and node:net, nothing else.
 import dgram from 'node:dgram';
 import dns from 'node:dns';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

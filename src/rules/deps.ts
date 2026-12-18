@@ -74,13 +74,13 @@ export function isRequirementsFile(path: string): boolean {
 const PIP_SOURCE_OPTION = /^(?:-i|--index-url|--extra-index-url|-f|--find-links|--trusted-host)(?:[\s=]|$)/;
 const PIP_EDITABLE = /^(?:-e|--editable)(?:[\s=]+)(\S+)/;
 /** A requirement line that is itself a URL or a path, or a PEP 508 direct reference "name @ url". */
-const PIP_DIRECT = /^(?:git\+|hg\+|svn\+|bzr\+|https?:|file:|\.{0,2}\/|~\/)|^[A-Za-z0-9][\w.-]*(?:\s*\[[^\]]{0,200}\])?\s*@\s*\S/i;
+export const PIP_DIRECT = /^(?:git\+|hg\+|svn\+|bzr\+|https?:|file:|\.{0,2}\/|~\/)|^[A-Za-z0-9][\w.-]*(?:\s*\[[^\]]{0,200}\])?\s*@\s*\S/i;
 /** The package itself, installed from its own directory. */
 const SELF = /^\.\/?$/;
 
-/** Hits of a requirements file, with the line where each logical line starts. */
-export function requirementsDeps(text: string): Hit[] {
-  const hits: Hit[] = [];
+/** The logical lines of a requirements file, without comments, with the 1-based line each starts on. Empty ones are left out. */
+export function requirementLines(text: string): { line: number; text: string }[] {
+  const out: { line: number; text: string }[] = [];
   const lines = text.split(/\r\n|\r|\n/);
   for (let i = 0; i < lines.length; i++) {
     const start = i;
@@ -94,11 +94,19 @@ export function requirementsDeps(text: string): Hit[] {
     }
     parts.push(current);
     const line = parts.join(' ').replace(/(?:^|\s)#.*$/, '').trim();
-    if (line === '') continue;
+    if (line !== '') out.push({ line: start + 1, text: line });
+  }
+  return out;
+}
+
+/** Hits of a requirements file, with the line where each logical line starts. */
+export function requirementsDeps(text: string): Hit[] {
+  const hits: Hit[] = [];
+  for (const { line: start, text: line } of requirementLines(text)) {
     const editable = PIP_EDITABLE.exec(line);
     const remote =
       editable !== null ? !SELF.test(editable[1] ?? '') : PIP_SOURCE_OPTION.test(line) || / (?:-i|--index-url|--extra-index-url|-f|--find-links)[\s=]/.test(line) || PIP_DIRECT.test(line);
-    if (remote) hits.push({ issue: 'deps.remote-source', line: start + 1, excerpt: line });
+    if (remote) hits.push({ issue: 'deps.remote-source', line: start, excerpt: line });
   }
   return hits;
 }

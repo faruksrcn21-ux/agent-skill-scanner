@@ -94,7 +94,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 | T-D1 | Yolda değiştirilmiş paket (MITM) | Yalnızca HTTPS; npm `dist.integrity` ve PyPI hash'leri doğrulanır; uyuşmazlık → `BLOCK` | v0.2 |
 | T-D2 | Başka hosta yönlendirme | Yönlendirmeler yalnızca bilinen registry hostlarına izinli | v0.2 |
 | T-D3 | SSRF (tarayıcının iç ağa istek atması) | Registry dışı URL kabul edilmez; özel/yerel IP aralıkları engellenir | v0.2 |
-| T-D4 | Kodun izinsiz dışarı gönderilmesi | Varsayılan olarak hiçbir ağ isteği yok; `--offline` varsayılan davranışa yakın; telemetri yok | v0.1 |
+| T-D4 | Kodun izinsiz dışarı gönderilmesi | Varsayılan olarak hiçbir ağ isteği yok; `--offline` varsayılan davranışa yakın; telemetri yok. Yalnızca `--osv` verilirse paketin ve bağımlılıklarının ad ve sürümleri `api.osv.dev`'e gider; kod ya da dosya içeriği gitmez | v0.1 |
 
 ### E. Tespitten kaçma (→ V3) — S2'nin oyun alanı
 
@@ -215,7 +215,7 @@ Bu kutuların hepsi işaretlenmeden v0.1 yayınlanmaz.
 ## 7. v0.3 kontrol listesi
 
 - [ ] Kilit dosyası ve diff modu (T-E12)
-- [~] Bağımlılıklar (T-E13): kurulum script'leri, registry dışı kaynaklar ve sınırsız sürümler package.json ve requirements*.txt için var (src/rules/deps.ts); pyproject.toml bağımlılıkları, setup.py kancaları ve OSV sorgusu yok
+- [~] Bağımlılıklar (T-E13): kurulum script'leri, registry dışı kaynaklar ve sınırsız sürümler package.json ve requirements*.txt için var (src/rules/deps.ts); OSV'de bilinen kötü paketler `--osv` ile (src/rules/coordinates.ts, src/fetch/osv.ts; kilit dosyası ve sabit sürümler kesin, aralıklar yalnızca paketin tüm sürümleri kötüyse); pyproject.toml bağımlılıkları ve setup.py kancaları yok
 - [ ] İsim taklidi (T-E14)
 - [ ] HTML raporu ve PR yorumu güvenliği (T-G3, T-G4)
 - [ ] İmzalı sürümler (T-H3)

@@ -221,3 +221,66 @@ describe('registry targets (T-D1–D4)', () => {
     expect(asked).toEqual([]);
   });
 });
+
+describe('--osv (T-E13, T-D4)', () => {
+  /** Plays api.osv.dev: every query for `bad` gets a MAL advisory; records what was sent. */
+  const osv = (bad: string, status = 200): { transport: Transport; sent: string[] } => {
+    const sent: string[] = [];
+    const transport: Transport = async (url, _signal, body) => {
+      const text = body === undefined ? '' : new TextDecoder().decode(body);
+      sent.push(`${url.href} ${text}`);
+      const { queries } = JSON.parse(text) as { queries: { package: { name: string } }[] };
+      const results = queries.map((q) => (q.package.name === bad ? { vulns: [{ id: 'MAL-2026-7', modified: '2026-01-01T00:00:00Z' }] } : {}));
+      return {
+        status,
+        location: undefined,
+        body: (async function* () {
+          yield enc(JSON.stringify({ results }));
+        })(),
+      };
+    };
+    return { transport, sent };
+  };
+  const PKG = { ...CLEAN, 'package.json': '{"name":"fmt","version":"1.0.0","dependencies":{"evil-dep":"1.0.1","fine-dep":"2.0.0"}}' };
+
+  it('blocks a package with a dependency OSV lists as malicious', async () => {
+    const { transport, sent } = osv('evil-dep');
+    const r = await run(['--osv', '--json', pkg(PKG)], { transport });
+    expect(r.code).toBe(2);
+    const report = JSON.parse(r.out) as { findings: { code: string; excerpt?: { untrusted_excerpt: string } }[] };
+    expect(report.findings.map((f) => [f.code, f.excerpt?.untrusted_excerpt])).toEqual([['osv.malicious-package', 'evil-dep@1.0.1 (MAL-2026-7)']]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatch(/^https:\/\/api\.osv\.dev\/v1\/querybatch /);
+  }, 30_000);
+
+  it('is NO FINDINGS when OSV lists none of them (negative)', async () => {
+    const { transport } = osv('not-there');
+    const r = await run(['--osv', pkg(PKG)], { transport });
+    expect(r.code).toBe(0);
+  }, 30_000);
+
+  it('is INCOMPLETE when OSV cannot be asked, never NO FINDINGS (T-G6)', async () => {
+    const { transport } = osv('evil-dep', 503);
+    const r = await run(['--osv', '--json', pkg(PKG)], { transport });
+    expect(r.code).toBe(3);
+    expect((JSON.parse(r.out) as { findings: { code: string }[] }).findings.map((f) => f.code)).toEqual(['osv.failed']);
+  }, 30_000);
+
+  it('sends nothing without --osv', async () => {
+    const { transport, sent } = osv('evil-dep');
+    const r = await run([pkg(PKG)], { transport });
+    expect(r.code).toBe(0);
+    expect(sent).toEqual([]);
+  }, 30_000);
+
+  it('sends nothing for a package without manifests', async () => {
+    const { transport, sent } = osv('evil-dep');
+    expect((await run(['--osv', pkg(CLEAN)], { transport })).code).toBe(0);
+    expect(sent).toEqual([]);
+  }, 30_000);
+
+  it('says in the help what --osv sends and where', () => {
+    expect(USAGE).toContain('--osv');
+    expect(USAGE).toContain('api.osv.dev');
+  });
+});

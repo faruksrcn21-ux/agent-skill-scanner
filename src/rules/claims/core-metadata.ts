@@ -18,29 +18,37 @@ const MISSING = /^(?:unknown)?$/i;
 const HEADER = /^([A-Za-z0-9-]{1,100}):(.*)$/;
 
 /**
+ * The header block as [lowercased field name, value] pairs, in order. Repeated fields (Requires-Dist) stay
+ * separate; a line that is not a header is skipped.
+ */
+export function coreMetadataHeaders(text: string): [string, string][] {
+  const out: [string, string][] = [];
+  let current: [string, string] | undefined; // the field being read, until the next header line
+  for (const raw of text.split('\n')) {
+    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
+    if (line.trim() === '') break;
+    if (line.startsWith(' ') || line.startsWith('\t')) {
+      if (current !== undefined) current[1] = `${current[1]} ${line.trim()}`;
+      continue;
+    }
+    const m = HEADER.exec(line);
+    current = m === null ? undefined : [(m[1] ?? '').toLowerCase(), (m[2] ?? '').trim()];
+    if (current !== undefined) out.push(current);
+  }
+  return out;
+}
+
+/**
  * Name and Summary of a PKG-INFO or METADATA file as manifest data. An empty object when there are none: it
  * still counts as a manifest, one that claims nothing.
  */
 export function coreMetadataManifest(text: string): SafeData {
   const out: Record<string, string> = {};
-  let current: string | undefined; // manifest key of the field being read, until the next header line
   const values = new Map<string, string>();
-  for (const raw of text.split('\n')) {
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
-    if (line.trim() === '') break;
-    if (line.startsWith(' ') || line.startsWith('\t')) {
-      if (current !== undefined) values.set(current, `${values.get(current) ?? ''} ${line.trim()}`);
-      continue;
-    }
-    const m = HEADER.exec(line);
-    if (m === null) {
-      current = undefined;
-      continue;
-    }
-    const key = FIELDS.get((m[1] ?? '').toLowerCase());
+  for (const [field, value] of coreMetadataHeaders(text)) {
+    const key = FIELDS.get(field);
     // The first of repeated fields counts: a later one is not read.
-    current = key !== undefined && !values.has(key) ? key : undefined;
-    if (current !== undefined) values.set(current, (m[2] ?? '').trim());
+    if (key !== undefined && !values.has(key)) values.set(key, value);
   }
   for (const [key, value] of values) {
     const v = value.trim();

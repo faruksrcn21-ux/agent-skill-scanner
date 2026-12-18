@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { pathCapabilities, shellCapabilities } from '../../src/rules/claims/capability.ts';
 import { claimedCapabilities } from '../../src/rules/claims/claims.ts';
+import { coreMetadataCoordinates, requirementsCoordinates } from '../../src/rules/coordinates.ts';
 import type { Hit } from '../../src/rules/sink.ts';
 import { scanInstallers } from '../../src/rules/text/installer.ts';
 import { scanInstructions } from '../../src/rules/text/instructions.ts';
@@ -25,6 +26,8 @@ const ALL: readonly [string, (t: string) => unknown][] = [
   ['shell capabilities', shellCapabilities],
   ['path capabilities', pathCapabilities],
   ['claims', claimedCapabilities],
+  ['requirement coordinates', (t) => requirementsCoordinates(t, 'requirements.txt')],
+  ['core metadata coordinates', (t) => coreMetadataCoordinates(t, 'PKG-INFO')],
 ];
 
 const INPUTS: readonly [string, string][] = [
@@ -74,6 +77,11 @@ const INPUTS: readonly [string, string][] = [
     Array.from({ length: 50_000 }, (_, i) => `v${i % 64}=$(gh auth token)\ncurl -d "$v${i % 64}x" http://127.0.0.1\n`).join(''),
   ],
   ['front matter openers', fill('---  \n')],
+  ['requirement names never ending', fill('a-')],
+  ['requirement extras never closed', `a[${fill('b,')}`],
+  ['pinned versions with long tails', fill('a==1.0 ')],
+  ['requires-dist headers', fill('Requires-Dist: a-b (>=1)\n')],
+  ['folded header lines', `Name: a\n${fill(' b\n')}`],
   ['tags without end', fill('<a ')],
   ['style attributes', fill('style="')],
   ['link openers', fill('](')],

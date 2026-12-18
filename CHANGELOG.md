@@ -6,6 +6,18 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Known malicious packages from OSV (T-E13), with the new `--osv` option: the scanner never installs
+  dependencies, so a package could pull in malware the scan never saw. The package itself, the packages it bundles
+  and its dependencies, read from `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `requirements*.txt`
+  and Python package metadata, are looked up in OSV; a `MAL` advisory (OpenSSF malicious-packages data) is
+  `osv.malicious-package` (block). A dependency read with a range blocks only when every version of the package
+  is malicious, since popular packages have had single versions hijacked. Only the names and versions go to
+  `api.osv.dev`, over the same guarded HTTPS client as `--online` (public addresses only, no redirects for the
+  POST, bounded size and time). A failed lookup, an unexpected answer or a limit (5000 packages, 100 advisories
+  read in detail) is `INCOMPLETE`. Off by default; no network without the option. On 79 popular skills and MCP
+  servers (3617 packages looked up, up to 1206 in one) it found nothing and nothing was INCOMPLETE, after a fix:
+  a Unity package's `package.json` names Unity packages, which npm squatters copy, so it is not read.
+
 - Python core metadata as a manifest (T-E15): an sdist (`PKG-INFO`, also in `.egg-info`) or a wheel (`METADATA` in
   `.dist-info`) without a pyproject.toml had no manifest, so its code was compared with nothing and a package that ran
   `whoami` or sent the host name out on import showed no findings. Name and Summary of the header block are now its

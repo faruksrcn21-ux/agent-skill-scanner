@@ -1,11 +1,12 @@
-// HTTPS GET for registry downloads (T-D1–D3, T-B1, T-G6). The only place in src/ that may open a network
-// connection, and only when the user asked for a registry target with --online (T-D4).
+// HTTPS requests for registry downloads and OSV lookups (T-D1–D3, T-B1, T-G6). The only place in src/ that may
+// open a network connection, and only when the user asked for it: a registry target with --online, or --osv (T-D4).
 //
 // - Every URL, the first and every redirect, must be https: on the default port, on one of the registry's
 //   known hosts, without user name or password (T-D2, T-D3). At most MAX_REDIRECTS redirects.
 // - Names resolve through a lookup that refuses any non-public address (address.ts); the connection uses the
 //   address that was checked, so DNS rebinding cannot swap it afterwards (T-D3).
 // - TLS 1.2 or newer with the default certificate checks; no proxy, no cookies, no compression.
+// - A request with a body is a POST of JSON. Its redirects are never followed: they would resend the body.
 // - The body is read up to maxBytes, then the request is aborted (T-B1). One timeout covers the whole call.
 // - Nothing throws out: every failure is a FetchIssue. Error texts are dropped (they may quote the response).
 import dns, { type LookupAddress } from 'node:dns';
@@ -31,8 +32,8 @@ export interface TransportResponse {
   readonly body: AsyncIterable<Uint8Array>;
 }
 
-/** Sends one GET and resolves once the response headers arrived. Rejects on any network error. */
-export type Transport = (url: URL, signal: AbortSignal) => Promise<TransportResponse>;
+/** Sends one GET, or a POST of `body` as JSON, and resolves once the response headers arrived. Rejects on any network error. */
+export type Transport = (url: URL, signal: AbortSignal, body?: Uint8Array) => Promise<TransportResponse>;
 
 export type FetchFailure = { readonly issue: FetchIssue; readonly status?: number };
 
@@ -67,16 +68,21 @@ export function guardedLookup(resolve: Resolver = systemResolver): LookupFunctio
 /** The real transport: Node's HTTPS client with the guarded lookup. */
 export function httpsTransport(resolve?: Resolver): Transport {
   const lookup = guardedLookup(resolve);
-  return (url, signal) =>
+  return (url, signal, body) =>
     new Promise((resolveResponse, reject) => {
+      const headers: Record<string, string> = { 'user-agent': `${TOOL_NAME}/${TOOL_VERSION}`, accept: '*/*', 'accept-encoding': 'identity' };
+      if (body !== undefined) {
+        headers['content-type'] = 'application/json';
+        headers['content-length'] = String(body.length);
+      }
       const req = request(
         {
           protocol: 'https:',
           hostname: url.hostname,
           port: 443,
           path: `${url.pathname}${url.search}`,
-          method: 'GET',
-          headers: { 'user-agent': `${TOOL_NAME}/${TOOL_VERSION}`, accept: '*/*', 'accept-encoding': 'identity' },
+          method: body === undefined ? 'GET' : 'POST',
+          headers,
           agent: false,
           lookup,
           minVersion: 'TLSv1.2',
@@ -88,7 +94,7 @@ export function httpsTransport(resolve?: Resolver): Transport {
         },
       );
       req.on('error', reject);
-      req.end();
+      req.end(body);
     });
 }
 
@@ -125,8 +131,13 @@ async function readBody(body: AsyncIterable<Uint8Array>, maxBytes: number): Prom
   return out;
 }
 
-/** Downloads one URL under `policy`. Never throws. */
-export async function getBytes(raw: string, policy: FetchPolicy, transport: Transport = httpsTransport()): Promise<Uint8Array | FetchFailure> {
+/** Downloads one URL under `policy`, or POSTs `body` to it. Never throws. */
+export async function getBytes(
+  raw: string,
+  policy: FetchPolicy,
+  transport: Transport = httpsTransport(),
+  body?: Uint8Array,
+): Promise<Uint8Array | FetchFailure> {
   const first = allowedUrl(raw, policy.hosts);
   if (first === null) return { issue: 'url-refused' };
   let url: URL = first;
@@ -134,9 +145,9 @@ export async function getBytes(raw: string, policy: FetchPolicy, transport: Tran
   const timer = setTimeout(() => controller.abort(), policy.timeoutMs);
   try {
     for (let redirects = 0; ; redirects++) {
-      const res = await transport(url, controller.signal);
+      const res = await transport(url, controller.signal, body);
       if (REDIRECTS.has(res.status)) {
-        const next: URL | null = res.location === undefined ? null : allowedUrl(res.location, policy.hosts, url);
+        const next: URL | null = res.location === undefined || body !== undefined ? null : allowedUrl(res.location, policy.hosts, url);
         if (next === null || redirects >= MAX_REDIRECTS) return { issue: 'redirect-refused' };
         url = next;
         continue;
