@@ -492,7 +492,7 @@ describe('parsing (T-G6, T-B4)', () => {
     expect(issues(twice, 'ts')).toEqual(['js.parse-error']);
     expect(issues('let a; let a; eval(x)', 'js')).toEqual(['js.eval-dynamic', 'js.parse-error']);
     expect(issues(`${twice}const a = 1 +;`, 'dts')).toEqual(['js.parse-error']);
-    expect(issues(`${twice}class A { constructor() {} constructor() {} }`, 'dts')).toEqual(['js.parse-error']);
+    expect(issues(`${twice}x = ({ __proto__: 1, __proto__: 2 });`, 'dts')).toEqual(['js.parse-error']);
     expect(issues(`${twice}eval(atob(x))`, 'dts')).toContain('js.eval-dynamic');
   });
 
@@ -518,6 +518,63 @@ describe('parsing (T-G6, T-B4)', () => {
     ['js', 'const a = 1 +; // @x'],
   ] as const)('still reports a file neither reading parses cleanly (%s): %s', (flavor, src) => {
     expect(issues(src, flavor)).toContain('js.parse-error');
+  });
+
+  // T-G6: Node runs a CommonJS file as a sloppy script, where `package` is a name and a function may share a
+  // name with a var (compiled TypeScript helpers). Babel's first reading is strict, so such a file was
+  // unreadable and the whole package INCOMPLETE.
+  it.each([
+    'const package = require("./package.json");\neval(package.main)',
+    'function inject(package) { return eval(package) }',
+    'var __importStar = function (m) { return m };\nfunction __importStar(m) { throw m }\neval(x)',
+    'var private = 1, interface = 2;\neval(x)',
+  ])('reads a CommonJS file as a sloppy script: %s', (src) => {
+    expect(issues(src)).toEqual(['js.eval-dynamic']);
+  });
+
+  it.each([
+    "'use strict'\nconst package = 1;\neval(x)",
+    'import x from "y";\nconst package = 1;\neval(x)',
+    'export const a = 1;\nvar h = 1;\nfunction h() {}\neval(x)',
+    'function lambda(name, options) {\n  const options = 1;\n  eval(x)\n}',
+    'let a; let a; eval(x)',
+  ])('still reports what an engine rejects in that file too: %s', (src) => {
+    expect(issues(src)).toEqual(['js.eval-dynamic', 'js.parse-error']);
+  });
+
+  // T-G6: Flow annotations are stripped before the code runs, like TypeScript's; react-window and other
+  // packages ship their Flow sources.
+  it.each([
+    "// @flow\nimport type { Props } from './p';\nexport default function f(a: Object): boolean { return eval(a) }",
+    '// @flow\nlet size: number = -1;\nexport type Timer = {| id: number |};\neval(x)',
+    'const find = (row: number, column: number) => eval(row + column);',
+  ])('reads Flow annotations in JavaScript: %s', (src) => {
+    expect(issues(src)).toEqual(['js.eval-dynamic']);
+  });
+
+  it('reads Flow only in JavaScript, and only when it reads cleanly', () => {
+    expect(issues('type T = {| a: 1 |};\neval(x)', 'ts')).toEqual(['js.parse-error']);
+    expect(issues('// @flow\nconst a: number = 1 +;')).toEqual(['js.parse-error']);
+  });
+
+  // Flow reads `eval < T > (x)` as a call; an engine reads it as two comparisons, which is what runs.
+  it('does not read as Flow a file that JavaScript reads cleanly', () => {
+    expect(issues("import a from 'b';\n// @flow\nconst r = eval < T > (x);")).toEqual([]);
+  });
+
+  // A script reads `<!--` as a comment; the first reading does not. When no reading is clean, the first stands.
+  it('keeps the first reading when no other reads cleanly', () => {
+    expect(issues('let q; let q;\nx = 1 <!-- eval(y)\n')).toEqual(['js.eval-dynamic', 'js.parse-error']);
+    expect(issues('x = 1 <!-- eval(y)\n')).toEqual([]);
+  });
+
+  // T-G6: a declaration file may give a constant a value or a declared class a method body, as bundled .d.ts
+  // files do; the parser still reads the value and the body, which are analyzed.
+  it('accepts values and bodies in a declaration file only', () => {
+    expect(issues('export const Ops = { PROMOTE: "promote" };\ndeclare class Card { ping(m: string) {} }', 'dts')).toEqual([]);
+    expect(issues('export const Ops = { run: eval(x) };', 'dts')).toEqual(['js.eval-dynamic']);
+    expect(issues('declare class Card { ping(m: string) { eval(m) } }', 'dts')).toEqual(['js.eval-dynamic']);
+    expect(issues('declare class Card { ping(m: string) {} }', 'ts')).toEqual(['js.parse-error']);
   });
 
   it('analyzes the code of a file read the second way', () => {

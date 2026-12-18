@@ -67,6 +67,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 - Names declared twice in a declaration file (T-G6): bundled .d.ts files repeat `declare const` and `type`
   names; that is no longer a parse error in a .d.ts file. Nothing in such a file runs and the tree is the same.
   Everywhere else a redeclaration is still a parse error.
+- CommonJS, Flow and bundled declaration files (T-G6): Babel reads a file without import or export as a strict
+  module first, where `const package = require('./package.json')` and a function sharing a name with a `var`
+  (compiled TypeScript helpers) are errors; Node runs such a file as a sloppy script, where they are not. Flow
+  annotations (react-window and other packages ship their Flow sources) and, in a .d.ts file, a constant with a
+  value or a declared class with a method body were parse errors too. A file whose first reading has errors is
+  now also read as a script and, for JavaScript, with Flow; another reading is used only if it reads cleanly, so a
+  file that an engine rejects stays INCOMPLETE. On 400 malicious npm packages from the DataDog dataset, INCOMPLETE
+  goes from 34 to 13 and BLOCK or REVIEW from 84% to 90%; the 13 left hold JavaScript no engine runs, a file over
+  the size limit or nested archives.
 
 ## 0.2.4 — 2026-12-17
 

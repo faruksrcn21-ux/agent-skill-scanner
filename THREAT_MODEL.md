@@ -136,7 +136,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 | T-G3 | HTML raporunda XSS | Her şey escape edilir; katı CSP; harici kaynak yüklenmez | v0.3 |
 | T-G4 | GitHub PR yorumunda markdown injection (izleme pikseli resimler, sahte linkler) | Alıntılar kod bloğu içinde; resim ve link sözdizimi etkisizleştirilir | v0.3 |
 | T-G5 | Bulunan sırların rapora sızması | Bulunan sırlar maskelenir (`sk-ab…` + uzunluk) | v0.1 |
-| T-G6 | İç hatada "temiz" dönmesi | İlke 2: her yakalanmamış hata → `INCOMPLETE`, çıkış kodu 3. Testlerle zorunlu kılınır. Ayrıştırıcı gerçek kodda olan sözdizimini okumalı: dekoratörler (TypeScript'in ve standart olanı; biri temiz okumazsa diğeri denenir, yalnızca temiz okursa kullanılır) ve `accessor`. Bildirim dosyasında (.d.ts) iki kez tanımlanan ad ayrıştırma hatası sayılmaz; başka her yerde sayılır | v0.1 |
+| T-G6 | İç hatada "temiz" dönmesi | İlke 2: her yakalanmamış hata → `INCOMPLETE`, çıkış kodu 3. Testlerle zorunlu kılınır. Ayrıştırıcı gerçek kodda olan sözdizimini okumalı: dekoratörler (TypeScript'in ve standart olanı; biri temiz okumazsa diğeri denenir, yalnızca temiz okursa kullanılır) ve `accessor`. Bildirim dosyasında (.d.ts) iki kez tanımlanan ad, değer verilen sabit ve gövdeli metot ayrıştırma hatası sayılmaz; başka her yerde sayılır. İlk okuması hatalı dosya, import/export yoksa betik (Node CommonJS'i gevşek betik olarak çalıştırır) ve JavaScript ise Flow ile de okunur; başka okuma yalnızca temiz okursa kullanılır, motorun reddettiği dosya `INCOMPLETE` kalır | v0.1 |
 
 ### H. Tarayıcının kendi tedarik zinciri (→ V5)
 

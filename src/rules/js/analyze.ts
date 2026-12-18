@@ -37,7 +37,6 @@ const text = (n: AstNode | undefined, key: string): string | undefined => {
 
 
 const PARSE_OPTIONS = {
-  sourceType: 'unambiguous',
   errorRecovery: true,
   allowReturnOutsideFunction: true,
   allowAwaitOutsideFunction: true,
@@ -66,29 +65,57 @@ const PLUGINS: Readonly<Record<JsFlavor, ParserPlugin[]>> = {
 const DECORATORS: readonly [ParserPlugin, ParserPlugin] = ['decorators-legacy', 'decorators'];
 
 /**
- * Recovered syntax errors that count. In a declaration file a name declared twice (as bundled .d.ts files
- * do) changes nothing in the tree, and nothing in such a file runs (T-G6).
+ * Recovered syntax errors that a declaration file may hold, as bundled .d.ts files do: a name declared twice,
+ * a constant with a value, a declared class with a method body. None changes the tree, which keeps the value
+ * and the body for analysis, and nothing in such a file runs (T-G6).
  */
+const DECLARATION_ONLY: ReadonlySet<unknown> = new Set([
+  'VarRedeclaration',
+  'ConstInitializerMustBeStringOrNumericLiteralOrLiteralEnumReference',
+  'DeclareFunctionHasImplementation',
+]);
+
+/** Recovered syntax errors that count. */
 function syntaxErrors(ast: AstNode, flavor: JsFlavor): unknown[] {
   const errors = ast['errors'];
   if (!Array.isArray(errors)) return [];
-  return flavor === 'dts' ? errors.filter((e) => (e as { reasonCode?: unknown }).reasonCode !== 'VarRedeclaration') : errors;
+  return flavor === 'dts' ? errors.filter((e) => !DECLARATION_ONLY.has((e as { reasonCode?: unknown }).reasonCode)) : errors;
+}
+
+interface Reading {
+  readonly plugins: readonly ParserPlugin[];
+  readonly sourceType: 'unambiguous' | 'script';
+}
+
+/**
+ * T-G6: the other readings of a file whose first reading has errors, in order. One is used only if it reads
+ * cleanly; otherwise the first reading's result stands.
+ * - The other kind of decorators, for a file with an @.
+ * - A script, for a file without import or export: Node runs CommonJS as a sloppy script, where `package` is a
+ *   name and a function may share a name with a var. Babel reads such a file as a strict module first.
+ * - Flow annotations, for JavaScript: they are stripped before the code runs, like TypeScript's.
+ */
+function* otherReadings(source: string, flavor: JsFlavor, first: AstNode | undefined): Generator<Reading> {
+  const [usual, other] = DECORATORS;
+  if (source.includes('@')) yield { plugins: [...PLUGINS[flavor], other], sourceType: 'unambiguous' };
+  if (child(first, 'program')?.['sourceType'] === 'script') yield { plugins: [...PLUGINS[flavor], usual], sourceType: 'script' };
+  if (flavor === 'js') yield { plugins: [...PLUGINS.js, 'flow', usual], sourceType: 'unambiguous' };
 }
 
 function parseSource(source: string, flavor: JsFlavor): AstNode {
-  const [first, other] = DECORATORS;
-  const read = (decorators: ParserPlugin): AstNode => parse(source, { ...PARSE_OPTIONS, plugins: [...PLUGINS[flavor], decorators] }) as unknown as AstNode;
+  const read = ({ plugins, sourceType }: Reading): AstNode =>
+    parse(source, { ...PARSE_OPTIONS, sourceType, plugins: [...plugins] }) as unknown as AstNode;
   let failure: unknown;
   let ast: AstNode | undefined;
   try {
-    ast = read(first);
+    ast = read({ plugins: [...PLUGINS[flavor], DECORATORS[0]], sourceType: 'unambiguous' });
     if (syntaxErrors(ast, flavor).length === 0) return ast;
   } catch (e) {
     failure = e;
   }
-  if (source.includes('@')) {
+  for (const reading of otherReadings(source, flavor, ast)) {
     try {
-      const retry = read(other);
+      const retry = read(reading);
       if (syntaxErrors(retry, flavor).length === 0) return retry;
     } catch {
       // the first reading's result stands
