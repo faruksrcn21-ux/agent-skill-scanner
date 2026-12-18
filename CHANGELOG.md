@@ -4,6 +4,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## Unreleased
 
+### Added
+
+- Python core metadata as a manifest (T-E15): an sdist (`PKG-INFO`, also in `.egg-info`) or a wheel (`METADATA` in
+  `.dist-info`) without a pyproject.toml had no manifest, so its code was compared with nothing and a package that ran
+  `whoami` or sent the host name out on import showed no findings. Name and Summary of the header block are now its
+  claim, and a `.dist-info` or `.egg-info` folder describes the code of the folder above it, where a wheel keeps it.
+  On a sample of 300 malicious PyPI packages from the DataDog malicious-software-packages-dataset, BLOCK or REVIEW
+  goes from 51% to 91%.
+
 ### Changed
 
 - Arity wrappers from express's dependencies (T-E2): depd (`new Function('fn', 'log', 'deprecate', 'message', 'site',

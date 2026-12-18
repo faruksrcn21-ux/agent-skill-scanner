@@ -7,6 +7,7 @@ import type { LayerOutput } from '../core/verdict/index.ts';
 import { type CapEvidence, shellCapabilities } from './claims/capability.ts';
 import { type ManifestClaim, manifestClaim, manifestKind } from './claims/claims.ts';
 import { looseFrontmatter } from './claims/frontmatter.ts';
+import { coreMetadataManifest } from './claims/core-metadata.ts';
 import { pyprojectManifest } from './claims/pyproject.ts';
 import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
@@ -163,6 +164,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       break;
     case 'text':
       if (manifestKind(path) === 'pyproject') manifest(pyprojectManifest(text));
+      if (manifestKind(path) === 'core-metadata') manifest(coreMetadataManifest(text));
       if (isRequirementsFile(path)) sink.addHits(requirementsDeps(text), path); // T-E13
       break;
   }

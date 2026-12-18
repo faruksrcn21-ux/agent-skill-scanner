@@ -5,7 +5,7 @@
 // nothing to compare. Findings only add: a claim turns a block into a review, never into nothing (rule 4).
 import type { RuleIssue } from '../sink.ts';
 import type { CapEvidence, Capability } from './capability.ts';
-import { claimedCapabilities, type ManifestClaim } from './claims.ts';
+import { claimedCapabilities, type ManifestClaim, manifestFolder } from './claims.ts';
 
 export interface PathEvidence extends CapEvidence {
   readonly path: string;
@@ -96,7 +96,7 @@ export function compareClaims(manifests: readonly ManifestClaim[], evidence: rea
   if (manifests.length === 0) return [];
   const folders = new Map<string, Folder>();
   for (const m of manifests) {
-    const dir = dirOf(m.path);
+    const dir = manifestFolder(m.path);
     const folder = folders.get(dir) ?? { manifests: [] };
     folder.manifests.push(m);
     folders.set(dir, folder);

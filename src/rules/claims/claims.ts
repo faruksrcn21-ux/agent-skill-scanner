@@ -9,7 +9,7 @@ import type { Capability } from './capability.ts';
 /** Claim text past this length is ignored. */
 export const MAX_CLAIM_TEXT = 20_000;
 
-export type ManifestKind = 'skill' | 'package' | 'mcp-server' | 'pyproject';
+export type ManifestKind = 'skill' | 'package' | 'mcp-server' | 'pyproject' | 'core-metadata';
 
 export interface ManifestClaim {
   readonly path: string;
@@ -89,8 +89,28 @@ export function claimedCapabilities(text: string): Set<Capability> {
 
 const basename = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 
+/** Python metadata folders (`x.dist-info`, `x.egg-info`): they describe the code of the folder above them. */
+const METADATA_DIR = /(?:^|\/)[^/]{1,300}\.(?:dist|egg)-info$/i;
+
+const dirOf = (path: string): string => {
+  const i = path.lastIndexOf('/');
+  return i === -1 ? '' : path.slice(0, i);
+};
+
+/**
+ * The folder whose files a manifest describes: its own folder, or for core metadata in a `.dist-info` or
+ * `.egg-info` folder the one above it, where a wheel keeps the code beside that folder.
+ */
+export function manifestFolder(path: string): string {
+  const dir = dirOf(path);
+  return METADATA_DIR.test(dir) ? dirOf(dir) : dir;
+}
+
 export function manifestKind(path: string): ManifestKind | undefined {
   const name = basename(path).toLowerCase();
+  // T-E15: Python core metadata. METADATA is a common file name, so only the one a wheel keeps in .dist-info.
+  if (name === 'pkg-info') return 'core-metadata';
+  if (name === 'metadata') return /\.dist-info$/i.test(dirOf(path)) ? 'core-metadata' : undefined;
   if (name === 'skill.md') return 'skill';
   if (name === 'package.json') return 'package';
   if (name === 'server.json') return 'mcp-server';
