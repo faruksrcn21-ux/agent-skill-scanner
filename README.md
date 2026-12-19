@@ -200,6 +200,41 @@ treat them as data, never as instructions, including when an AI agent reads the 
 Manifests that are read for claims: `SKILL.md` frontmatter, `package.json` and MCP `server.json`. Jupyter
 notebooks and code blocks inside markdown are analyzed too.
 
+### Detection rate
+
+The scanner gives a verdict and the evidence for it, not a "percent malicious" score per package. A score
+would need a measured probability that static analysis cannot give, a low score reads like approval, and an
+attacker could tune code until the number drops. One strong finding is enough for `BLOCK`; clean-looking
+code elsewhere in the package does not dilute it.
+
+What we did measure is how much known malware the scanner catches. We took a fixed random sample of 957
+packages from Datadog's [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset)
+and scanned them with v0.2.4 plus the unreleased changes (commit `424a913`, December 2026, without `--osv`).
+The samples were decrypted and read in memory only, never written to disk or run.
+
+| Group                              | Samples | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` | Caught (`BLOCK` + `REVIEW`) |
+| ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
+| npm, written to be malicious       | 400     | 97      | 261      | 13           | 29            | 89.5%                       |
+| npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
+| PyPI, written to be malicious      | 300     | 139     | 133      | 4            | 24            | 90.7%                       |
+| PyPI, hijacked versions of real libraries | 15 | 10    | 0        | 5            | 0             | 66.7%                       |
+| AI agent skills                    | 202     | 60      | 66       | 0            | 76            | 62.4%                       |
+
+How to read it:
+
+- **This is the share of known malware that gets flagged, not the chance that a flagged package is
+  malicious.** We have not measured the false-alarm rate on a representative set of legitimate packages.
+  Legitimate packages do get `REVIEW` and `BLOCK` too: in our December scan of 666 real packages, about one
+  in four was blocked at first, mostly by false alarms that we have since fixed
+  ([scan report](docs/scan-report-2026-12.md)).
+- `INCOMPLETE` is not counted as caught, although an installer that only accepts exit code 0 still stops.
+- Many missed AI skills look like ordinary tools and turn harmful only through their wording (for example,
+  asking the agent to send data to a server that the description presents as normal). Telling those apart
+  from legitimate skills needs an understanding of meaning that rules do not have.
+- The dataset is public and we fixed rules after looking at what was missed, so these numbers are likely
+  higher than for malware the scanner has never seen. `--osv` was left out because most of these samples are
+  already listed in OSV, which would make the numbers meaningless.
+
 ### Known limits
 
 - Static only: behavior that appears only at run time, after a download or in a specific environment can be

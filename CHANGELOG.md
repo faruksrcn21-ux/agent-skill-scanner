@@ -61,6 +61,9 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   this way, so the rate is unchanged; it closes the gap that `curl -d "t=$(gh auth token)" ...` showed only as
   undeclared network access. No verdict changes on the 79 popular skills and MCP servers; prose that says
   "for curl, send `Authorization: Bearer $(...)`" counts as a header.
+- README: a "Detection rate" section with the measured share of known malware that is flagged (957 samples from
+  Datadog's dataset), how it was measured, why the scanner gives no per-package percentage, and what the numbers
+  do not show (no measured false-alarm rate).
 
 ### Changed
 
