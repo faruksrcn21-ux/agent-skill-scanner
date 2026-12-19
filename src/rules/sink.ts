@@ -117,7 +117,7 @@ export type Weak = 'docs' | 'mention';
 /** Appended to a block that `Weak` evidence turned into a review. */
 const WEAK_NOTE: Readonly<Record<Weak, string>> = {
   docs: 'Found in documentation, not in code or an instruction file an agent follows, so it is a review: check what it tells the reader to run.',
-  mention: 'The code only names this path: the file neither changes files nor runs commands, so it is a review; check where the path is used.',
+  mention: 'The code only names this path (in a message, a regex or a module name, or in a file that neither changes files nor runs commands), so it is a review; check where the path is used.',
 };
 
 export class RuleSink {

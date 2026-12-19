@@ -209,7 +209,8 @@ code elsewhere in the package does not dilute it.
 
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
-listed below, without `--osv`; the malware table also includes the `eval` change described at the end.
+listed below, without `--osv`; the malware table also includes the `eval` and path changes described at the
+end.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -217,7 +218,7 @@ samples were decrypted and read in memory only, never written to disk or run.
 
 | Group                              | Samples | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` | Caught (`BLOCK` + `REVIEW`) |
 | ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
-| npm, written to be malicious       | 400     | 97      | 261      | 13           | 29            | 89.5%                       |
+| npm, written to be malicious       | 400     | 96      | 262      | 13           | 29            | 89.5%                       |
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
 | PyPI, written to be malicious      | 300     | 138     | 134      | 4            | 24            | 90.7%                       |
 | PyPI, hijacked versions of real libraries | 15 | 9     | 1        | 5            | 0             | 66.7%                       |
@@ -251,7 +252,7 @@ malware.
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.7%         | 87.3%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
-(28.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.3% of malicious
+(28.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.0% of malicious
 npm packages are blocked against 5.5% of popular ones, and 46.0% of malicious PyPI packages against 15.0% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
@@ -296,6 +297,27 @@ a PyPI package whose block came only from reading its version file in `setup.py`
 The gain is small because the analysis stays cautious: code from another package's compiler (Vue's server
 renderer), a config file whose path is computed at run time, or a name that is bound in several places of a
 large bundled file still blocks. Names are tracked per file, not per function.
+
+#### Paths that are only named
+
+Credential and agent-settings paths used to block wherever they appeared in code. Now a path that is only named
+is a review: in a message of six or more words (help text, an error), in a regular expression, or as the name of
+a module (`require('./lib/cookies')`, `import ... from`). A bare word such as a `crontab` field name is not a
+command, and `~/.aws/config` (region and profile, no keys) and an escaped domain (`aws\.amazon\.com`) are not
+credentials. Copying a few chosen variables out of the environment (an npm proxy setting) is not dumping it, and
+neither is `(set) 2>&1 | sed` in a `configure` script, unless the output goes to the network or a file. A
+path the same file also reads, writes or runs still blocks.
+
+On a fourth random sample of 600 legitimate packages that shares nothing with the first three, with the engine
+before and after on the same downloads, `BLOCK` fell from 15.5% to 15.0% of popular PyPI packages and from 14.0%
+to 13.5% of MCP servers; npm (2.0%) did not change, and no package went from `REVIEW` to `BLOCK`. Of the 206
+earlier blocks in the first three samples, which we studied to write these rules, 8 no longer block (5 more
+could not be downloaded again). The gain is small because most of those blocks are real: cloud clients that
+read credential files, and installers that change an agent's settings, without saying so in their description.
+
+On the 957 malware samples nothing went from caught to missed. One npm sample went from `BLOCK` to `REVIEW`:
+its block came only from `require('./lib/cookies')`, a module name; what it really does, start a detached
+`node` process, is still a review.
 
 What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 

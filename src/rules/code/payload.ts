@@ -19,6 +19,32 @@ export function markMention(caps: CapEvidence[], changesFiles: boolean): CapEvid
   return caps.map((c) => (PATH_CAPS.has(c.cap) ? { ...c, mention: true } : c));
 }
 
+/**
+ * T-E15: regex syntax. A pattern that matches credential or persistence paths (a scanner's, a linter's) opens none;
+ * nor does a host pattern whose escaped dot looks like a Windows path (`bedrock\.api\.aws(?=/|$)`).
+ */
+const REGEX_SYNTAX = /\(\?(?:[:=!]|<[=!])|\[\^|\\[dDwWsS][+*?{})\]|]|\.[*+]\)|\)\?\$/;
+/** A plain word of prose, with the punctuation that may follow it. */
+const PROSE_WORD = /^[A-Za-z][a-z]{1,20}[,.;:!?)]?$/;
+/** Plain words that make a string prose: a message or help text for a reader, not a path or a command. */
+const PROSE_MIN_WORDS = 6;
+
+/**
+ * T-E15: a string that names a path for a reader or matches paths, but is no path the code opens: a message or a
+ * help text ("add this to ~/.bashrc"), or a regex. Code that writes the path or runs the text still counts in
+ * full: the evidence of the call that does it replaces this.
+ */
+export function namesOnly(value: string): boolean {
+  // A bare word ('crontab' as a field name): a command list runs it through the command rules, which count in full.
+  if (REGEX_SYNTAX.test(value) || /^[A-Za-z_]{1,40}$/.test(value)) return true;
+  let words = 0;
+  for (const token of value.slice(0, 4000).split(/\s+/)) if (PROSE_WORD.test(token) && ++words >= PROSE_MIN_WORDS) return true;
+  return false;
+}
+
+/** Capabilities whose path a string can name without the code using it (T-E15). */
+const NAMED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['secrets', 'persistence', 'mcp-config']);
+
 /** Total characters of strings checked for credential and persistence paths per file (T-B5). */
 export const STRING_BUDGET = 20_000_000;
 /** String literals at least this long are tried as base64 / hex. */
@@ -101,26 +127,37 @@ export class HitCollector {
     this.strings(value, line);
   }
 
-  /** Records what the code can do (T-E15): the first evidence of each capability. */
-  capability(cap: Capability, line?: number, excerpt?: string): void {
-    if (this.caps.has(cap)) return;
+  /**
+   * Records what the code can do (T-E15): the first evidence of each capability. Evidence that only names a path
+   * (`named`) gives way to the first that acts on one.
+   */
+  capability(cap: Capability, line?: number, excerpt?: string, named = false): void {
+    const known = this.caps.get(cap);
+    if (known !== undefined && (known.mention !== true || named)) return;
     const e: { -readonly [K in keyof CapEvidence]: CapEvidence[K] } = { cap };
+    if (named) e.mention = true;
     if (line !== undefined && line > 0) e.line = line;
     const quote = excerpt?.slice(0, CAP_EXCERPT);
     if (quote !== undefined && quote !== '') e.excerpt = quote;
     this.caps.set(cap, e);
   }
 
-  /** A string value fixed in code (or decoded from it) that names a credential store or a persistence point. */
-  strings(value: string, line?: number): void {
-    if (value === '' || (this.caps.has('secrets') && this.caps.has('persistence') && this.caps.has('mcp-config'))) return;
+  /**
+   * A string value fixed in code (or decoded from it) that names a credential store or a persistence point. With
+   * `named` (a module specifier), or when the text is a message or a regex, it only names the path.
+   */
+  strings(value: string, line?: number, named = false): void {
+    if (value === '' || [...NAMED_CAPS].every((c) => this.caps.has(c) && this.caps.get(c)?.mention !== true)) return;
     if (this.stringBudget <= 0) {
       // Past the budget the rest of the strings are not checked: reported, never silently skipped.
       this.add(this.issues.undecodable, line);
       return;
     }
     this.stringBudget -= value.length;
-    for (const cap of pathCapabilities(value)) this.capability(cap, line, value);
+    const caps = pathCapabilities(value);
+    if (caps.length === 0) return;
+    const onlyNamed = named || namesOnly(value);
+    for (const cap of caps) this.capability(cap, line, value, onlyNamed); // pathCapabilities gives only NAMED_CAPS
   }
 
   capabilities(): CapEvidence[] {

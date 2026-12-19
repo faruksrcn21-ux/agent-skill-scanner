@@ -54,7 +54,7 @@ function someWindow(s: string, re: RegExp): boolean {
  * authorized_keys is persistence (below).
  */
 const SECRET_PATH =
-  /[\\/~\s]\.ssh(?![\w-]|[\\/](?:config|known_hosts|authorized_keys)(?![\w.-]))|[\\/~\s]\.(?:aws|gnupg|kube|azure|npmrc|netrc|pypirc|git-credentials|password-store)(?![\w-])|^\.(?:npmrc|netrc|pypirc|git-credentials)$|\.docker[\\/]config\.json|\bid_(?:rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.config[\\/](?:gcloud|gh[\\/]hosts\.yml)|(?:^|[\\/])login data$|[\\/]cookies(?:\.sqlite)?$|[\\/]keychains?[\\/]|\.keychain(?:-db)?\b|\bwallet\.dat\b|[\\/](?:metamask|exodus|electrum)\b|\/proc\/(?:self|\d{1,7}|\$\$)\/environ\b/i;
+  /[\\/~\s]\.ssh(?![\w-]|[\\/](?:config|known_hosts|authorized_keys)(?![\w.-]))|[\\/~\s]\.aws(?![\w-]|\\?\.\w|[\\/]config(?![\w.-]))|[\\/~\s]\.(?:gnupg|kube|azure|npmrc|netrc|pypirc|git-credentials|password-store)(?![\w-]|\\?\.\w)|^\.(?:npmrc|netrc|pypirc|git-credentials)$|\.docker[\\/]config\.json|\bid_(?:rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.config[\\/](?:gcloud|gh[\\/]hosts\.yml)|(?:^|[\\/])login data$|[\\/]cookies(?:\.sqlite)?$|[\\/]keychains?[\\/]|\.keychain(?:-db)?\b|\bwallet\.dat\b|[\\/](?:metamask|exodus|electrum)\b|\/proc\/(?:self|\d{1,7}|\$\$)\/environ\b/i;
 
 /**
  * Persistence: shell profiles, scheduled tasks, login items and services, SSH authorized keys, git
@@ -82,6 +82,12 @@ const SHELL_NETWORK =
 /** `env` / `printenv` / `set` / `export -p` alone: prints every environment variable, tokens included. */
 const SHELL_ENV_DUMP =
   /(?:^|[|;&(`])\s{0,10}(?:env|printenv|set|(?:export|declare)\s{1,5}-[px]|get-childitem\s{1,5}env:|gci\s{1,5}env:|dir\s{1,5}env:)\s{0,10}(?:$|[|>;&)`])/i;
+
+/**
+ * autoconf's `(set) 2>&1 | sed ...`: configure scripts list variable names this way to cache their results. Piped
+ * into a local text tool, the dump stays on the machine; a network tool on the line still counts (SHELL_NETWORK).
+ */
+const AUTOCONF_SET = /\(set\)\s{0,5}2>&1\s{0,5}\|\s{0,5}(?:sed|grep|sort|tr|awk)(?![\w-])/;
 
 /**
  * A command that prints a stored token (`TOKEN_COMMANDS`): the token comes out where the agent, or anything, can
@@ -125,7 +131,9 @@ export function shellCapabilities(text: string, pathsOnly = false): CapEvidence[
     start = end + 1;
     if (line.trim() === '') continue;
     if (!pathsOnly && someWindow(line, SHELL_NETWORK)) note('network', lineNo, line);
-    if (!pathsOnly && (someWindow(line, SHELL_ENV_DUMP) || someWindow(line, SHELL_TOKEN_READ))) note('secrets', lineNo, line);
+    const network = !pathsOnly && someWindow(line, SHELL_NETWORK);
+    const dump = someWindow(line, SHELL_ENV_DUMP) && (network || !AUTOCONF_SET.test(line));
+    if (!pathsOnly && (dump || someWindow(line, SHELL_TOKEN_READ))) note('secrets', lineNo, line);
     const comment = SHELL_COMMENT.test(line);
     for (const cap of pathCapabilities(line)) note(cap, lineNo, line, comment && PATH_CAPS.has(cap));
   }

@@ -159,3 +159,22 @@ describe('SSH client files and test vectors (T-E15, T-E1)', () => {
     expect(await py(`import base64\nX = base64.b64decode('${bare}')\n`)).toEqual(['py.hidden-payload']);
   });
 });
+
+describe('a credential or persistence path in a message is a review (T-E15)', () => {
+  it('reviews a help text that names ~/.ssh in a file that writes files', async () => {
+    const src = "require('fs').writeFileSync('out.txt', x);\nconsole.log('The keys living in your .ssh folder and how old they are');\n";
+    expect(await codes(file('cli.js', src))).toEqual(['claims.undeclared-secrets:review']);
+  });
+
+  it('still blocks a file that reads the key', async () => {
+    const src = "const t = require('fs').readFileSync(require('os').homedir() + '/.ssh/id_rsa', 'utf8');\n";
+    expect(await codes(file('cli.js', src))).toContain('claims.undeclared-secrets:block');
+  });
+
+  it('reviews a completion hint that names ~/.bashrc, and blocks code that appends to it', async () => {
+    const hint = "require('fs').writeFileSync('out.txt', x);\nconsole.log('bash completion: add this line to your ~/.bashrc and restart the shell');\n";
+    expect(await codes(file('cli.js', hint))).toContain('claims.undeclared-persistence:review');
+    const writes = "require('fs').appendFileSync(require('os').homedir() + '/.bashrc', 'eval x');\n";
+    expect(await codes(file('cli.js', writes))).toContain('claims.undeclared-persistence:block');
+  });
+});

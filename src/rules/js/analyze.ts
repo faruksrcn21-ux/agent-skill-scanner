@@ -155,7 +155,7 @@ const ENV_SINKS: ReadonlySet<string> = new Set([
 ]);
 /** Methods a filter of environment entries may call: methods of strings and regexes, none with a side effect (T-E15). */
 const PURE_METHODS: ReadonlySet<string> = new Set([
-  'startsWith', 'endsWith', 'includes', 'indexOf', 'toUpperCase', 'toLowerCase', 'trim', 'slice', 'test', 'localeCompare',
+  'has', 'startsWith', 'endsWith', 'includes', 'indexOf', 'toUpperCase', 'toLowerCase', 'trim', 'slice', 'test', 'localeCompare',
 ]);
 /** Array methods between Object.entries and Object.fromEntries that keep a copy of the entries. */
 const COPY_CHAIN: ReadonlySet<string> = new Set(['filter', 'map', 'sort']);
@@ -730,6 +730,8 @@ class Analysis {
   private write = false;
   /** T-E15: a call that changes files, by name, on any object (MODIFY_CALL). */
   private modifies = false;
+  /** T-E15: module names in import, export and require: './lib/web/cookies' names a module, not a cookie store. */
+  private readonly specifiers = new Set<AstNode>();
   private dynamicExec: AstNode | undefined;
   /** T-E5: require(x) / import(x) with a name not fixed in the file; runs downloaded code only if a file is written. */
   private dynamicLoad: AstNode | undefined;
@@ -756,6 +758,8 @@ class Analysis {
   private readonly entryLoops = new Map<AstNode, AstNode>();
   /** T-E15: Object.entries(x) calls at the start of a chain given to Object.fromEntries, and that chain. */
   private readonly entryChains = new Map<AstNode, AstNode>();
+  /** Object.entries(x) call -> the .reduce(...) call made on it (T-E15). */
+  private readonly entryReduces = new Map<AstNode, AstNode>();
   private readonly copyLoopMemo = new Map<AstNode, ReadonlySet<string> | null>();
   private readonly gates = new Gates();
   /** Expressions whose value is thrown away (expression statements). */
@@ -852,8 +856,17 @@ class Analysis {
       case 'CatchClause':
         for (const name of patternNames(child(n, 'param'))) this.scope.declare(name);
         break;
+      case 'ImportExpression':
+      case 'ExportAllDeclaration':
+      case 'ExportNamedDeclaration': {
+        const source = child(n, 'source');
+        if (source !== undefined) this.specifiers.add(source);
+        break;
+      }
       case 'ImportDeclaration': {
-        const module = text(child(n, 'source'), 'value') ?? '';
+        const source = child(n, 'source');
+        if (source !== undefined) this.specifiers.add(source);
+        const module = text(source, 'value') ?? '';
         for (const s of children(n, 'specifiers')) {
           const local = text(child(s, 'local'), 'name');
           if (local === undefined) continue;
@@ -883,6 +896,11 @@ class Analysis {
         break;
       }
       case 'CallExpression': {
+        const reduced = child(child(n, 'callee'), 'object');
+        if (text(child(child(n, 'callee'), 'property'), 'name') === 'reduce' && reduced !== undefined && isObjectCall(reduced, 'entries')) this.entryReduces.set(reduced, n);
+        const first = children(n, 'arguments')[0];
+        const calleeName = child(n, 'callee')?.type === 'Identifier' ? text(child(n, 'callee'), 'name') : undefined;
+        if (first?.type === 'StringLiteral' && (calleeName === 'require' || child(n, 'callee')?.type === 'Import')) this.specifiers.add(first);
         // T-E1: an array changed in place (args.push(x)) holds more than its initializer: it is no constant.
         const callee = child(n, 'callee');
         if (callee?.type === 'MemberExpression' && child(callee, 'object')?.type === 'Identifier' && MUTATING_METHODS.has(text(child(callee, 'property'), 'name') ?? '')) {
@@ -942,7 +960,7 @@ class Analysis {
       case 'StringLiteral': {
         const value = text(n, 'value') ?? '';
         this.out.encodedLiteral(value, n.loc?.start.line);
-        this.strings(value, n);
+        this.strings(value, n, this.specifiers.has(n));
         break;
       }
       default:
@@ -1597,8 +1615,45 @@ class Analysis {
   private isEnvCopy(n: AstNode): boolean {
     const loop = this.entryLoops.get(n);
     if (loop !== undefined && this.copyLoop(loop) !== undefined) return true;
+    const reduce = this.entryReduces.get(n);
+    if (reduce !== undefined && this.pickReducer(children(reduce, 'arguments')[0])) return true;
     const chain = this.entryChains.get(n);
     return chain !== undefined && this.pureChain(chain);
+  }
+
+  /**
+   * T-E15: `Object.entries(env).reduce((acc, [key, value]) => { key = key.toLowerCase(); if (KEYS.has(key)) acc[key] = value;
+   * return acc }, {})`: picks variables by a pure test of their name (npm's proxy settings), no dump of all of them.
+   */
+  private pickReducer(fn: AstNode | undefined): boolean {
+    if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') return false;
+    const [accParam, entry] = children(fn, 'params');
+    const acc = accParam?.type === 'Identifier' ? text(accParam, 'name') : undefined;
+    const [keyNode, valueNode] = entry?.type === 'ArrayPattern' ? children(entry, 'elements') : [];
+    const key = keyNode?.type === 'Identifier' ? text(keyNode, 'name') : undefined;
+    const value = valueNode?.type === 'Identifier' ? text(valueNode, 'name') : undefined;
+    const body = child(fn, 'body');
+    if (acc === undefined || key === undefined || value === undefined || body?.type !== 'BlockStatement') return false;
+    const locals = new Set([key]);
+    const budget = { left: MAX_PURE_NODES };
+    /** acc[key] = value, the only write a pick makes. */
+    const isPick = (st: AstNode | undefined): boolean => {
+      const e = st?.type === 'ExpressionStatement' ? child(st, 'expression') : undefined;
+      const left = child(e, 'left');
+      return e?.type === 'AssignmentExpression' && text(e, 'operator') === '=' && left?.type === 'MemberExpression' && left['computed'] === true &&
+        text(child(left, 'object'), 'name') === acc && text(child(left, 'property'), 'name') === key && text(child(e, 'right'), 'name') === value;
+    };
+    const stmts = children(body, 'body');
+    for (const [i, st] of stmts.entries()) {
+      if (i === stmts.length - 1) return st?.type === 'ReturnStatement' && text(child(st, 'argument'), 'name') === acc;
+      const e = st?.type === 'ExpressionStatement' ? child(st, 'expression') : undefined;
+      if (e?.type === 'AssignmentExpression' && text(child(e, 'left'), 'name') === key && this.pure(child(e, 'right'), locals, budget)) continue;
+      if (st?.type !== 'IfStatement' || child(st, 'alternate') !== undefined || !this.pure(child(st, 'test'), locals, budget)) return false;
+      const then = child(st, 'consequent');
+      const inner = then?.type === 'BlockStatement' ? children(then, 'body') : [then];
+      if (inner.length === 0 || !inner.every(isPick)) return false;
+    }
+    return false;
   }
 
   /** filter, map and sort calls back to Object.entries(x), each with a pure callback (sort may have none). */
@@ -1696,7 +1751,11 @@ class Analysis {
         return true;
       case 'Identifier': {
         const name = text(n, 'name') ?? '';
-        return locals.has(name) || name === 'undefined' || this.folder.value(n) !== undefined;
+        if (locals.has(name) || name === 'undefined' || this.folder.value(n) !== undefined) return true;
+        // A constant set of fixed names: const KEYS = new Set(['http_proxy', ...]).
+        const init = this.scope.constInit(name);
+        return init?.type === 'NewExpression' && text(child(init, 'callee'), 'name') === 'Set' && !this.scope.isDeclared('Set') &&
+          children(init, 'arguments').every((a) => a?.type === 'ArrayExpression' && children(a, 'elements').every((e) => e?.type === 'StringLiteral'));
       }
       case 'TemplateLiteral':
         return children(n, 'expressions').every((e) => this.pure(e, locals, budget));
@@ -1732,8 +1791,8 @@ class Analysis {
   }
 
   /** A string fixed in code or built from pieces: credential and persistence paths (T-E15), sandbox artifacts (T-E10). */
-  private strings(value: string, n: AstNode): void {
-    this.out.strings(value, n.loc?.start.line);
+  private strings(value: string, n: AstNode, specifier = false): void {
+    this.out.strings(value, n.loc?.start.line, specifier);
     if (value === '') return;
     // An artifact written out in full is reported by the text rules; here only one built from pieces.
     if (isSandboxArtifact(value) && !this.source.includes(value)) this.hit('js.sandbox-detection', n);

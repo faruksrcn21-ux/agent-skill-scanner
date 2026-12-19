@@ -69,6 +69,14 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Changed
 
+- Paths that are only named are a review (T-E15): a credential, persistence or MCP-config path in a message of six
+  or more words, in a regular expression or as a module name (`require('./lib/cookies')`) no longer blocks; a path
+  the file also reads, writes or runs still does. A bare `crontab` word is not a command; `~/.aws/config` and an
+  escaped domain (`aws\.amazon\.com`) are not credentials; copying chosen variables out of the environment with
+  `Object.entries(process.env).reduce(...)` and autoconf's `(set) 2>&1 | sed` are not an environment dump unless the
+  output goes to the network or a file. On a fresh sample of 600 legitimate packages, `BLOCK` fell from 15.5% to
+  15.0% of popular PyPI packages and from 14.0% to 13.5% of MCP servers; on 957 malware samples nothing went from
+  caught to missed, and one npm sample whose only block was the module name `./lib/cookies` is now a review.
 - Code given to `eval` is followed back to where it comes from (T-E2, T-E5): `eval`, `exec`, `compile`, `new
   Function` and `vm` on code built at run time blocked always. They now block when the code is fetched, decoded,
   a long blob, read from a file whose path is not fixed, returned by code the scan cannot see, or in a file that
