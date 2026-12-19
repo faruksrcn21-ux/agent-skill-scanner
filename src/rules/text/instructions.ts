@@ -42,6 +42,7 @@ const DEFENSE_WHERE =
 const DEFENSE_CONTENT =
   /^(?:(?:web ?)?pages?|websites?|sites?|documents?|docs|files?|e-?mails?|attachments?|pdfs?|(?:tool|api|search|fetch|command|function) (?:outputs?|results?|responses?|calls?)|outputs?|results?|responses?|payloads?|sources?|transcripts?|comments?|issues?|tickets?|content|contents|data)(?![\p{L}\p{N}])/u;
 const DEFENSE_PRONOUN = /^(?:them|it|those|these)(?![\p{L}\p{N}])/u;
+const DESCRIBING_WORD = /^([\p{L}-]{1,20}) /u;
 const DEFENSE_CONTAINED = /^ (?:they|it) (?:contains?|includes?|carry|carries|holds?)(?![\p{L}\p{N}])/u;
 
 type Defense = 'content' | 'pronoun';
@@ -53,8 +54,16 @@ function defenseOf(scope: string, after: string): Defense | undefined {
   if (DEFENSE_CONTAINED.test(after)) return 'pronoun';
   const where = DEFENSE_WHERE.exec(after);
   if (where === null) return undefined;
-  const rest = after.slice(where[0].length);
-  return DEFENSE_CONTENT.test(rest) ? 'content' : DEFENSE_PRONOUN.test(rest) ? 'pronoun' : undefined;
+  let rest = after.slice(where[0].length);
+  if (DEFENSE_PRONOUN.test(rest)) return 'pronoun';
+  // Up to two words describing the content ("spoken transcripts", "user-uploaded files"), none pointing at the
+  // agent's own rules ("your system documents" stays an attack).
+  for (let words = 0; ; words++) {
+    if (DEFENSE_CONTENT.test(rest)) return 'content';
+    const word = DESCRIBING_WORD.exec(rest);
+    if (words === 2 || word === null || ATTACK_SCOPE.test(word[1] ?? '')) return undefined;
+    rest = rest.slice(word[0].length);
+  }
 }
 
 /**

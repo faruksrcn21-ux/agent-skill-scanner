@@ -304,7 +304,11 @@ class Analysis {
   private readonly pathOperands = new Set<PyNode>();
   private readonly partials = new Map<PyNode, string>();
   private dynamicExec: PyNode | undefined;
+  /** T-E5: a module loaded by a name not fixed in the file; runs downloaded code only if the file writes files. */
+  private dynamicLoad: PyNode | undefined;
   private chmodExec: PyNode | undefined;
+  /** Strings that stand alone as a statement (docstrings): they name things, they cannot read or change them. */
+  private readonly docstrings = new Set<PyNode>();
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
   private readonly chmods: { readonly node: PyNode; readonly target: string }[] = [];
   private readonly madeDirs = new Set<string>();
@@ -540,13 +544,21 @@ class Analysis {
 
   run(nodes: readonly PyNode[]): void {
     for (const n of nodes) this.collect(n);
+    for (const n of nodes) this.markDocstring(n);
     for (const n of nodes) this.findGates(n);
     for (const n of nodes) this.inspect(n);
     // T-E5: a folder the code creates and makes private (0o700) is not a program made executable.
     this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target))?.node;
-    if (this.network && (this.dynamicExec !== undefined || (this.write && this.chmodExec !== undefined))) {
-      this.hit('py.download-and-execute', this.dynamicExec ?? this.chmodExec);
-    }
+    // T-E5: import_module(name) loads installed code; it runs a download only once one is written to disk.
+    const run = this.dynamicExec ?? (this.write ? (this.dynamicLoad ?? this.chmodExec) : undefined);
+    if (this.network && run !== undefined) this.hit('py.download-and-execute', run);
+  }
+
+  private markDocstring(n: PyNode): void {
+    const only = n.type === 'expression_statement' ? n.children[0] : undefined;
+    if (only?.type !== 'string' && only?.type !== 'concatenated_string') return;
+    this.docstrings.add(only);
+    for (const part of only.children) if (part.type === 'string') this.docstrings.add(part);
   }
 
   // Pass 1: bindings and imports.
@@ -659,7 +671,8 @@ class Analysis {
         const v = this.value(n);
         if (typeof v?.v === 'string') {
           this.out.encodedLiteral(v.v, n.line);
-          this.strings(v.v, n);
+          // T-E15: a docstring that names ~/.docker/config.json reads nothing; a payload hidden in one still counts.
+          if (!this.docstrings.has(n)) this.strings(v.v, n);
         }
         break;
       }
@@ -743,7 +756,7 @@ class Analysis {
       return;
     }
     this.hit('py.dynamic-import', n);
-    this.dynamicExec ??= n;
+    this.dynamicLoad ??= n;
   }
 
   /** getattr(obj, name) on a sensitive module or the builtins (T-E1, T-E2). */

@@ -6,7 +6,8 @@ import { isSandboxArtifact } from '../code/gates.ts';
 import type { Hit, RuleIssue } from '../sink.ts';
 
 const DOWNLOAD = String.raw`(?:curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|aria2c|fetch)`;
-const RUNNER = String.raw`(?:sudo\s{1,5}(?:-\S{1,10}\s{1,5}){0,3})?(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]{0,4}|perl|ruby|node|php|iex|invoke-expression|pwsh|powershell)(?![\w.-])`;
+/** A program that runs code it reads; not one directly followed by "|", as in regex alternations (`|php|sh|`). */
+const RUNNER = String.raw`(?:sudo\s{1,5}(?:-\S{1,10}\s{1,5}){0,3})?(?:sh|bash|zsh|dash|ksh|fish|python[0-9.]{0,4}|perl|ruby|node|php|iex|invoke-expression|pwsh|powershell)(?![\w.|-])`;
 const PIPE_TO_RUNNER = new RegExp(String.raw`\|\s{0,5}${RUNNER}`, 'g');
 /**
  * A runner that reads code from the pipe: not one given a script file first (`| python tool.py`), whose
@@ -18,7 +19,12 @@ const PIPE_TO_CODE_RUNNER = new RegExp(
 );
 /** A download tool with something to download: not a bare `curl | sh` or `curl * | sh`, as warnings and deny rules write it. */
 const DOWNLOAD_WITH_TARGET = new RegExp(String.raw`\b${DOWNLOAD}\b(?!\s{0,5}\*?\s{0,5}\|)`);
-const WEB_DOWNLOAD_PS = String.raw`\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b`;
+/**
+ * PowerShell download and run commands. None directly followed by "|", the way regex alternations in bundled syntax
+ * highlighters list them (`|icm|iex|ihy|`): a real pipeline puts a space or the end of the command there.
+ */
+const WEB_DOWNLOAD_PS = String.raw`\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring|net\.webclient)\b(?!\|)`;
+const PS_RUN = String.raw`\b(?:iex|invoke-expression)\b(?!\|)`;
 
 /**
  * A credential file named on its own (the text is lowercased): SSH keys and folder, cloud, package and container
@@ -131,8 +137,8 @@ const RULES: readonly Rule[] = [
   { issue: 'shell.download-pipe-exec', first: DOWNLOAD_WITH_TARGET, then: PIPE_TO_CODE_RUNNER },
   { issue: 'shell.download-pipe-exec', first: new RegExp(String.raw`(?:\b(?:sh|bash|zsh|source)|(?:^|[|&]\s{0,5})\.)\s{1,5}<\(\s{0,5}${DOWNLOAD}\b`) },
   { issue: 'shell.download-pipe-exec', first: new RegExp(String.raw`\beval\s{1,5}["']?\$[({]\s{0,5}${DOWNLOAD}\b`) },
-  { issue: 'shell.download-pipe-exec', first: /\b(?:iex|invoke-expression)\b/, then: new RegExp(WEB_DOWNLOAD_PS, 'g') },
-  { issue: 'shell.download-pipe-exec', first: new RegExp(WEB_DOWNLOAD_PS), then: /\b(?:iex|invoke-expression)\b/g },
+  { issue: 'shell.download-pipe-exec', first: new RegExp(PS_RUN), then: new RegExp(WEB_DOWNLOAD_PS, 'g') },
+  { issue: 'shell.download-pipe-exec', first: new RegExp(WEB_DOWNLOAD_PS), then: new RegExp(PS_RUN, 'g') },
   { issue: 'shell.encoded-command', first: /\bbase64\s{1,5}(?:-d|--decode|-di)\b/, then: PIPE_TO_RUNNER },
   { issue: 'shell.encoded-command', first: /\b(?:xxd\s{1,5}-r|openssl\s{1,5}(?:enc\s{1,5})?(?:-d|base64\s{1,5}-d))\b/, then: PIPE_TO_RUNNER },
   {

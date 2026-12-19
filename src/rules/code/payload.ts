@@ -25,8 +25,9 @@ export const STRING_BUDGET = 20_000_000;
 export const ENCODED_LITERAL_MIN = 32;
 
 const URL_LIKE = /\b(?:https?|wss?|ftp):\/\/[^\s'"]{3,}/i;
+/** An arrow function needs a parameter and a body around "=>": not a run of ASCII ("<=>?") in a test vector. */
 const CODE_LIKE =
-  /\b(?:require|import|__import__|exec|eval|compile)\s{0,5}\(|child_process|\b(?:execsync|execfile|spawn|spawnsync|popen|system|check_output)\s{0,5}\(|new\s{1,5}function\b|process\.env|os\.environ|\/bin\/(?:ba|z)?sh\b|powershell|cmd\.exe|\bfunction\s{0,5}\(|=>|\bimport\s{1,5}[a-z_][\w.]{0,60}\s{0,5}(?:$|;|\n)/i;
+  /\b(?:require|import|__import__|exec|eval|compile)\s{0,5}\(|child_process|\b(?:execsync|execfile|spawn|spawnsync|popen|system|check_output)\s{0,5}\(|new\s{1,5}function\b|process\.env|os\.environ|\/bin\/(?:ba|z)?sh\b|powershell|cmd\.exe|\bfunction\s{0,5}\(|[\w$)]\s{0,3}=>\s{0,3}[\w$({[]|\bimport\s{1,5}[a-z_][\w.]{0,60}\s{0,5}(?:$|;|\n)/i;
 
 export function looksLikePayload(s: string): boolean {
   return URL_LIKE.test(s) || CODE_LIKE.test(s) || scanShell(s).length > 0;

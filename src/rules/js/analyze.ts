@@ -651,6 +651,9 @@ function isSensitive(ref: Ref): boolean {
 
 // --- analysis -----------------------------------------------------------------------------------
 
+/** Identifiers that javascript-obfuscator generates for its string-table lookups (_0x4f2a, a0_0x8c08). */
+const OBFUSCATOR_NAME = /(?:^|[^\w$])[\w$]{0,10}_0x[0-9a-f]{4,}/i;
+
 class Analysis {
   private readonly scope = new Scope();
   private readonly folder = new Folder(this.scope);
@@ -664,6 +667,8 @@ class Analysis {
   /** T-E15: a call that changes files, by name, on any object (MODIFY_CALL). */
   private modifies = false;
   private dynamicExec: AstNode | undefined;
+  /** T-E5: require(x) / import(x) with a name not fixed in the file; runs downloaded code only if a file is written. */
+  private dynamicLoad: AstNode | undefined;
   private chmodExec: AstNode | undefined;
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
   private readonly chmods: { readonly node: AstNode; readonly target: string }[] = [];
@@ -714,9 +719,9 @@ class Analysis {
     this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target))?.node;
     // T-E5: reaching the network and running code that is not fixed in the file, or writing a file
     // and making it executable.
-    if (this.network && (this.dynamicExec !== undefined || (this.write && this.chmodExec !== undefined))) {
-      this.hit('js.download-and-execute', this.dynamicExec ?? this.chmodExec);
-    }
+    // require(path.join(dir, name)) loads installed code; it runs a download only once one is written to disk.
+    const run = this.dynamicExec ?? (this.write ? (this.dynamicLoad ?? this.chmodExec) : undefined);
+    if (this.network && run !== undefined) this.hit('js.download-and-execute', run);
   }
 
   // Pass 1: declarations, assignments and imports.
@@ -1042,7 +1047,9 @@ class Analysis {
       return;
     }
     this.hit('js.dynamic-import', n);
-    this.dynamicExec ??= n;
+    // T-E1: a name decoded by an obfuscator's string table (require(_0x4f2a(0x1b2))) hides what is loaded.
+    if (OBFUSCATOR_NAME.test(this.textOf(arg))) this.dynamicExec ??= n;
+    else this.dynamicLoad ??= n;
   }
 
   /**

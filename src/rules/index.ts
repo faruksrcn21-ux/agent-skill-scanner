@@ -45,7 +45,9 @@ interface Context {
  */
 const INSTRUCTION_MD = /(?:^|\/)(?:skill|claude|agents|gemini)\.mdx?$|(?:^|\/)(?:commands|agents)\//i;
 const SOURCE_MAP = /\.map$/i;
-const isDocumentation = (path: string, kind: string): boolean => kind === 'markdown' && !INSTRUCTION_MD.test(path);
+/** Docs for people: markdown that is not an agent's instructions, and a Python package's long description (its README). */
+const isDocumentation = (path: string, kind: string): boolean =>
+  (kind === 'markdown' && !INSTRUCTION_MD.test(path)) || manifestKind(path) === 'core-metadata';
 
 function addEvidence(ctx: Context, path: string, caps: readonly CapEvidence[], lines: boolean, docs = false): void {
   for (const c of caps) {

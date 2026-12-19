@@ -49,8 +49,12 @@ function someWindow(s: string, re: RegExp): boolean {
  * wallets, the environment of a process. A dot folder needs a path separator or ~ before it (a bare
  * ".aws" is as likely a CSS class); path pieces are joined before they get here. Public keys are not secrets.
  */
+/**
+ * Credential stores. In ~/.ssh only the keys count: the client config and known_hosts hold no secret, and
+ * authorized_keys is persistence (below).
+ */
 const SECRET_PATH =
-  /[\\/~\s]\.(?:ssh|aws|gnupg|kube|azure|npmrc|netrc|pypirc|git-credentials|password-store)(?![\w-])|^\.(?:npmrc|netrc|pypirc|git-credentials)$|\.docker[\\/]config\.json|\bid_(?:rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.config[\\/](?:gcloud|gh[\\/]hosts\.yml)|(?:^|[\\/])login data$|[\\/]cookies(?:\.sqlite)?$|[\\/]keychains?[\\/]|\.keychain(?:-db)?\b|\bwallet\.dat\b|[\\/](?:metamask|exodus|electrum)\b|\/proc\/(?:self|\d{1,7}|\$\$)\/environ\b/i;
+  /[\\/~\s]\.ssh(?![\w-]|[\\/](?:config|known_hosts|authorized_keys)(?![\w.-]))|[\\/~\s]\.(?:aws|gnupg|kube|azure|npmrc|netrc|pypirc|git-credentials|password-store)(?![\w-])|^\.(?:npmrc|netrc|pypirc|git-credentials)$|\.docker[\\/]config\.json|\bid_(?:rsa|dsa|ecdsa|ed25519)\b(?!\.pub)|\.config[\\/](?:gcloud|gh[\\/]hosts\.yml)|(?:^|[\\/])login data$|[\\/]cookies(?:\.sqlite)?$|[\\/]keychains?[\\/]|\.keychain(?:-db)?\b|\bwallet\.dat\b|[\\/](?:metamask|exodus|electrum)\b|\/proc\/(?:self|\d{1,7}|\$\$)\/environ\b/i;
 
 /**
  * Persistence: shell profiles, scheduled tasks, login items and services, SSH authorized keys, git

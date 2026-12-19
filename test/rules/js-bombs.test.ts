@@ -4,10 +4,16 @@ import { describe, expect, it } from 'vitest';
 import { analyzeJs } from '../../src/rules/js/analyze.ts';
 
 const BUDGET_MS = 3000;
+/**
+ * CPU time of the analysis, not wall time: vitest runs each test file in its own process, so this counts only
+ * the work done here. Wall time also counted the other test files running in parallel, and failed now and then
+ * on a loaded machine although the analysis itself takes about half the budget.
+ */
 const timed = (src: string): { issues: string[]; ms: number } => {
-  const start = performance.now();
+  const start = process.cpuUsage();
   const issues = analyzeJs(src, 'js', 1000).map((h) => h.issue);
-  return { issues, ms: performance.now() - start };
+  const used = process.cpuUsage(start);
+  return { issues, ms: (used.user + used.system) / 1000 };
 };
 
 describe('folding bombs (T-B5)', () => {
