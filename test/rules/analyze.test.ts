@@ -125,7 +125,7 @@ describe('analyzeFiles', () => {
 
   it('analyzes JavaScript and TypeScript in the worker (T-E2)', async () => {
     const out = await analyzeFiles(
-      [file('lib/run.ts', 'export const run = (s: string) => eval(s);\n'), file('bin/cli', '#!/usr/bin/env node\nrequire(name)\n')],
+      [file('lib/run.ts', 'export const run = (s: string) => eval(atob(s));\n'), file('bin/cli', '#!/usr/bin/env node\nrequire(name)\n')],
       parser,
     );
     expect(out.findings.map((f) => [f.code, f.untrustedLocation, f.line])).toEqual([

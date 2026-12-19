@@ -69,6 +69,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Changed
 
+- Code given to `eval` is followed back to where it comes from (T-E2, T-E5): `eval`, `exec`, `compile`, `new
+  Function` and `vm` on code built at run time blocked always. They now block when the code is fetched, decoded,
+  a long blob, read from a file whose path is not fixed, returned by code the scan cannot see, or in a file that
+  hides names or payloads, and when following it runs out of budget; code built only from the program's own values
+  is the new review `py.eval-built` / `js.eval-built`. Values passed to the file's own functions are followed into
+  their parameters, and an array filled with `push` is no longer folded as its empty initializer (it made a
+  function-arity shim look like a hidden payload). On a new sample of 653 legitimate packages, `BLOCK` falls from
+  5.0% to 4.0% (npm) and 17.5% to 14.5% (PyPI); on 957 malware samples none is missed that was caught before, and
+  three go from `BLOCK` to `REVIEW`.
 - Arity wrappers from express's dependencies (T-E2): depd (`new Function('fn', 'log', 'deprecate', 'message', 'site',
   ...)`), function-bind (`Function('binder', 'return function (' + names.join(',') + ...)`) and get-intrinsic
   (`Function('"use strict"; return (' + syntax + ').constructor;')`) compile code from one part made at run time.

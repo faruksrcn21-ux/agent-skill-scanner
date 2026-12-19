@@ -209,7 +209,7 @@ code elsewhere in the package does not dilute it.
 
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
-listed below, without `--osv`.
+listed below, without `--osv`; the malware table also includes the `eval` change described at the end.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -219,9 +219,9 @@ samples were decrypted and read in memory only, never written to disk or run.
 | ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
 | npm, written to be malicious       | 400     | 97      | 261      | 13           | 29            | 89.5%                       |
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
-| PyPI, written to be malicious      | 300     | 139     | 133      | 4            | 24            | 90.7%                       |
+| PyPI, written to be malicious      | 300     | 138     | 134      | 4            | 24            | 90.7%                       |
 | PyPI, hijacked versions of real libraries | 15 | 9     | 1        | 5            | 0             | 66.7%                       |
-| AI agent skills                    | 202     | 60      | 66       | 0            | 76            | 62.4%                       |
+| AI agent skills                    | 202     | 58      | 68       | 0            | 76            | 62.4%                       |
 
 How to read it:
 
@@ -251,8 +251,8 @@ malware.
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.7%         | 87.3%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
-(29.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.3% of malicious
-npm packages are blocked against 5.5% of popular ones, and 46.3% of malicious PyPI packages against 15.0% of
+(28.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.3% of malicious
+npm packages are blocked against 5.5% of popular ones, and 46.0% of malicious PyPI packages against 15.0% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
 
@@ -275,10 +275,32 @@ These fixes cost one malware sample a `BLOCK`: a hijacked PyPI library is now a 
 from the `import_module(name)` shape that the legitimate library also has; the scanner did not find the
 malicious change before either.
 
+#### Where code given to `eval` comes from
+
+`eval`, `exec`, `compile`, `new Function` and `vm` used to block whenever the code was not a fixed string. The
+scanner now follows the code back through the file: names, attributes, the functions the file defines and what
+its calls pass to them. Code that is fetched, decoded, a long encoded blob, read from a file whose path is not
+fixed in the package, or returned by anything the scan cannot see into (a function of another package, a method
+of an unknown object, a name bound elsewhere) still blocks, as does every `eval` in a file that hides names or
+payloads. Code built only from the program's own values (parameters, templates, AST nodes, a file the package
+ships next to its code) is now `py.eval-built` / `js.eval-built`, a review. When following the code takes too
+long, it blocks.
+
+We measured it on a third random sample of 653 legitimate packages that shares nothing with the first two, with
+the engine before and after the change on the same downloads. `BLOCK` fell from 5.0% to 4.0% of popular npm
+packages and from 17.5% to 14.5% of popular PyPI packages; MCP servers (15.5%) and vendor skills did not change,
+and no package went from `REVIEW` to `BLOCK`. On the 957 malware samples nothing went from caught to missed,
+and three went from `BLOCK` to `REVIEW`: two AI skills whose only finding is `eval` of their own argument, and
+a PyPI package whose block came only from reading its version file in `setup.py`, as legitimate packages do.
+
+The gain is small because the analysis stays cautious: code from another package's compiler (Vue's server
+renderer), a config file whose path is computed at run time, or a name that is bound in several places of a
+large bundled file still blocks. Names are tracked per file, not per function.
+
 What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 
-- `eval`, `exec`, `compile` or `new Function` on code built at run time, in template engines, code generators
-  and serializers. Malware uses the same calls, and a rule that tells them apart would be easy to evade.
+- `eval`, `exec`, `compile` or `new Function` on code the scan cannot trace to the program's own values, in
+  template engines, plugin loaders and bundles.
 - Code that reads credentials, or changes an agent's settings (`.claude/settings.json`, `.mcp.json`), while
   the description does not say so.
 - Install steps that pipe a downloaded script into a shell: the script is not pinned.

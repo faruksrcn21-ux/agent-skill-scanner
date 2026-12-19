@@ -104,7 +104,6 @@ describe('the depd deprecation helper wrapping a function (T-E2)', () => {
     ['an argument after the body', call(PARAMS, `${BODY_BEFORE} + a + ${BODY_AFTER}, x`)],
     ['a value after the wrapper', call(PARAMS, `${BODY_BEFORE} + a + ${BODY_AFTER} + b`)],
     ['a subtraction instead of a concatenation', call(PARAMS, `${BODY_BEFORE} + a - ${BODY_AFTER}`)],
-    ['no body', call(PARAMS, 'undefined')],
     ['code before the wrapper', call(PARAMS, `'x();' + ${BODY_BEFORE} + a + ${BODY_AFTER}`)],
     ['code after the wrapper', call(PARAMS, `${BODY_BEFORE} + a + ${BODY_AFTER} + 'x()'`)],
     ['other code in the wrapper', call(PARAMS, `${BODY_BEFORE} + a + "') {x()}'"`)],
@@ -117,6 +116,10 @@ describe('the depd deprecation helper wrapping a function (T-E2)', () => {
   ])('still blocks code built at run time: %s', (_, src) => {
     expect(issues(src)).toContain('js.eval-dynamic');
     expect(issues(src)).not.toContain('js.eval-codegen');
+  });
+
+  it('reviews a wrapper given no body as code the program built, not as the wrapper', () => {
+    expect(issues(call(PARAMS, 'undefined'))).toEqual(['js.eval-built']);
   });
 
   it('reviews fixed code as fixed code, not as the wrapper', () => {
@@ -524,12 +527,12 @@ describe('parsing (T-G6, T-B4)', () => {
   // name with a var (compiled TypeScript helpers). Babel's first reading is strict, so such a file was
   // unreadable and the whole package INCOMPLETE.
   it.each([
-    'const package = require("./package.json");\neval(package.main)',
-    'function inject(package) { return eval(package) }',
-    'var __importStar = function (m) { return m };\nfunction __importStar(m) { throw m }\neval(x)',
-    'var private = 1, interface = 2;\neval(x)',
-  ])('reads a CommonJS file as a sloppy script: %s', (src) => {
-    expect(issues(src)).toEqual(['js.eval-dynamic']);
+    ['const package = require("./package.json");\neval(package.main)', 'js.eval-built'],
+    ['function inject(package) { return eval(package) }', 'js.eval-built'],
+    ['var __importStar = function (m) { return m };\nfunction __importStar(m) { throw m }\neval(x)', 'js.eval-dynamic'],
+    ['var private = 1, interface = 2;\neval(x)', 'js.eval-dynamic'],
+  ])('reads a CommonJS file as a sloppy script: %s', (src, issue) => {
+    expect(issues(src)).toEqual([issue]);
   });
 
   it.each([
@@ -545,11 +548,11 @@ describe('parsing (T-G6, T-B4)', () => {
   // T-G6: Flow annotations are stripped before the code runs, like TypeScript's; react-window and other
   // packages ship their Flow sources.
   it.each([
-    "// @flow\nimport type { Props } from './p';\nexport default function f(a: Object): boolean { return eval(a) }",
-    '// @flow\nlet size: number = -1;\nexport type Timer = {| id: number |};\neval(x)',
-    'const find = (row: number, column: number) => eval(row + column);',
-  ])('reads Flow annotations in JavaScript: %s', (src) => {
-    expect(issues(src)).toEqual(['js.eval-dynamic']);
+    ["// @flow\nimport type { Props } from './p';\nexport default function f(a: Object): boolean { return eval(a) }", 'js.eval-built'],
+    ['// @flow\nlet size: number = -1;\nexport type Timer = {| id: number |};\neval(x)', 'js.eval-dynamic'],
+    ['const find = (row: number, column: number) => eval(row + column);', 'js.eval-built'],
+  ])('reads Flow annotations in JavaScript: %s', (src, issue) => {
+    expect(issues(src)).toEqual([issue]);
   });
 
   it('reads Flow only in JavaScript, and only when it reads cleanly', () => {
@@ -573,7 +576,7 @@ describe('parsing (T-G6, T-B4)', () => {
   it('accepts values and bodies in a declaration file only', () => {
     expect(issues('export const Ops = { PROMOTE: "promote" };\ndeclare class Card { ping(m: string) {} }', 'dts')).toEqual([]);
     expect(issues('export const Ops = { run: eval(x) };', 'dts')).toEqual(['js.eval-dynamic']);
-    expect(issues('declare class Card { ping(m: string) { eval(m) } }', 'dts')).toEqual(['js.eval-dynamic']);
+    expect(issues('declare class Card { ping(m: string) { eval(m) } }', 'dts')).toEqual(['js.eval-built']);
     expect(issues('declare class Card { ping(m: string) {} }', 'ts')).toEqual(['js.parse-error']);
   });
 

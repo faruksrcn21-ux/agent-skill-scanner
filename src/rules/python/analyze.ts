@@ -33,7 +33,7 @@ const MODULE_LOADS: ReadonlySet<string> = new Set([
 ]);
 /** Hits and capabilities that are dangerous behind a time or environment test (T-E10, T-E11). */
 const GATED_ISSUES: ReadonlySet<RuleIssue> = new Set<RuleIssue>([
-  'py.eval-dynamic', 'py.eval-literal', 'py.dynamic-import', 'py.hidden-payload', 'py.download-and-execute', 'shell.download-pipe-exec',
+  'py.eval-dynamic', 'py.eval-built', 'py.eval-literal', 'py.dynamic-import', 'py.hidden-payload', 'py.download-and-execute', 'shell.download-pipe-exec',
   'shell.encoded-command', 'shell.reverse-shell', 'shell.secret-exfiltration', 'shell.download-and-execute',
 ]);
 const GATED_CAPS: ReadonlySet<Capability> = new Set<Capability>(['exec', 'secrets', 'persistence', 'mcp-config']);
@@ -93,6 +93,7 @@ const SENSITIVE_NAMES: ReadonlySet<string> = new Set([
   'check_output', 'check_call', 'getoutput', 'loads', 'execv', 'execve', 'execl', 'startfile', 'environ',
 ]);
 const EXEC_BITS = /\bS_I(?:EXEC|XUSR|XGRP|XOTH|RWXU|RWXG|RWXO)\b/;
+
 
 // --- constant folding ---------------------------------------------------------------------------
 
@@ -228,6 +229,44 @@ function codec(s: string, enc: string | undefined): string | undefined {
   }
 }
 
+// --- where code given to eval comes from (T-E2, T-E5) ----------------------------------------------
+
+/**
+ * Why code given to eval / exec / compile is not the program's own: fetched, decoded, a blob, read from a file
+ * whose path is not fixed, or returned by something the analysis cannot see into. Any of them blocks; code built
+ * only from the program's own values (parameters, templates, AST nodes, a file the package ships) is a review.
+ */
+type Origin = 'network' | 'decoded' | 'blob' | 'file' | 'opaque' | 'budget';
+/** Nodes followed for one eval call; past it the origin counts as unknown, which blocks (T-B5). */
+const ORIGIN_BUDGET = 2000;
+const FILE_OPENS: ReadonlySet<string> = new Set(['open', 'io.open', 'codecs.open', 'pathlib.Path', 'pathlib.PurePath', 'pathlib.PosixPath', 'pathlib.WindowsPath']);
+/**
+ * Calls that return what they are given, or values that are not code from elsewhere: their arguments are followed.
+ * Every other call the file does not define (a decoder, a network call, a function of another package) is opaque.
+ */
+const PASS_CALLS: ReadonlySet<string> = new Set([
+  'str', 'repr', 'format', 'bytes', 'bytearray', 'list', 'tuple', 'dict', 'set', 'frozenset', 'sorted', 'reversed', 'map', 'filter',
+  'zip', 'enumerate', 'getattr', 'vars', 'globals', 'locals', 'type', 'compile', 'eval', 'min', 'max', 'sum', 'iter', 'next', 'int',
+  'float', 'bool', 'len', 'range', 'abs', 'round', 'hash', 'id', 'ord', 'isinstance', 'callable', 'hasattr', 'super', 'object',
+  'os.fspath', 'os.getenv', 'os.environ.get', 'os.getcwd', 'sys.intern',
+]);
+const PASS_MODULES = /^(?:ast|textwrap|inspect|string|typing|keyword|operator|functools|itertools|os\.path|posixpath|ntpath|json|re|collections|dataclasses|types|tokenize|token|dis|linecache|copy|enum|abc|numbers|math|decimal|fractions|datetime|time|pprint|reprlib|warnings|logging)\./;
+/** Methods of strings, bytes, containers, files and matches: the receiver (and arguments) are followed. */
+const PASS_METHODS: ReadonlySet<string> = new Set([
+  'join', 'format', 'format_map', 'replace', 'strip', 'lstrip', 'rstrip', 'lower', 'upper', 'casefold', 'title', 'capitalize', 'split',
+  'rsplit', 'splitlines', 'partition', 'rpartition', 'removeprefix', 'removesuffix', 'center', 'ljust', 'rjust', 'zfill', 'expandtabs',
+  'encode', 'decode', 'get', 'items', 'keys', 'values', 'copy', 'pop', 'setdefault', 'getvalue', 'tobytes', 'tolist', 'group', 'groups',
+  'groupdict', 'sub', 'as_posix', 'read', 'readline', 'readlines', 'read_text', 'read_bytes', 'substitute', 'safe_substitute', 'append',
+]);
+/** Standard modules whose values (sys.argv, os.sep, string.ascii_letters) are no code from elsewhere. */
+const STDLIB_VALUES = /^(?:sys|os|builtins|string|keyword|types|typing|ast|inspect|textwrap|operator|functools|itertools|collections|json|re|math|token|tokenize|dis|platform|enum|dataclasses|abc|numbers|decimal|datetime|time|logging|warnings|pathlib|posixpath|ntpath|io|copy|pprint)\./;
+/** A base64 / hex / url-safe blob: long and without spaces. */
+const BLOB = /^[A-Za-z0-9+/=_-]{64,}$/;
+/** Hits that show the file hides what it runs: then no eval in it is the program's own code. */
+const HIDING_ISSUES: readonly RuleIssue[] = ['py.undecodable-obfuscation', 'py.obfuscated-name', 'py.hidden-payload', 'py.dynamic-member-call'];
+/** Names that exist without a binding in the file. Any other unbound name comes from elsewhere (star imports). */
+const PY_BUILTIN_VALUES: ReadonlySet<string> = new Set(['__file__', '__name__', '__doc__', '__spec__', '__package__', 'True', 'False', 'None', 'self', 'cls']);
+
 // --- scope and references -------------------------------------------------------------------------
 
 interface ModuleRef {
@@ -309,6 +348,15 @@ class Analysis {
   private chmodExec: PyNode | undefined;
   /** Strings that stand alone as a statement (docstrings): they name things, they cannot read or change them. */
   private readonly docstrings = new Set<PyNode>();
+  /** T-E2: every value bound to a name or to an attribute name anywhere in the file, and what functions return. */
+  private readonly bindings = new Map<string, PyNode[]>();
+  private readonly attributes = new Map<string, PyNode[]>();
+  private readonly returns = new Map<string, PyNode[]>();
+  private readonly classes = new Set<string>();
+  private readonly evals: { readonly node: PyNode; readonly origin: Origin | undefined }[] = [];
+  private originBudget = 0;
+  /** Whether the code reached a value known only at run time (a parameter, an attribute, __file__). */
+  private originOpen = false;
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
   private readonly chmods: { readonly node: PyNode; readonly target: string }[] = [];
   private readonly madeDirs = new Set<string>();
@@ -545,13 +593,210 @@ class Analysis {
   run(nodes: readonly PyNode[]): void {
     for (const n of nodes) this.collect(n);
     for (const n of nodes) this.markDocstring(n);
+    for (const n of nodes) this.bindValues(n);
     for (const n of nodes) this.findGates(n);
     for (const n of nodes) this.inspect(n);
     // T-E5: a folder the code creates and makes private (0o700) is not a program made executable.
     this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target))?.node;
+    // T-E2: code from outside the program blocks; built from its own values it is a review. A file that hides
+    // what it runs (obfuscated names, undecodable loops, payloads) makes every eval in it block.
+    const hiding = HIDING_ISSUES.some((issue) => this.out.has(issue));
+    for (const e of this.evals) {
+      if (e.origin === undefined && !hiding) {
+        this.hit('py.eval-built', e.node);
+        continue;
+      }
+      this.hit('py.eval-dynamic', e.node);
+      this.dynamicExec ??= e.node;
+    }
     // T-E5: import_module(name) loads installed code; it runs a download only once one is written to disk.
     const run = this.dynamicExec ?? (this.write ? (this.dynamicLoad ?? this.chmodExec) : undefined);
     if (this.network && run !== undefined) this.hit('py.download-and-execute', run);
+  }
+
+  /** T-E2: what each name, attribute name and function can hold, for following code back to where it comes from. */
+  private bindValues(n: PyNode): void {
+    const push = (map: Map<string, PyNode[]>, name: string | undefined, value: PyNode | undefined): void => {
+      if (name === undefined || name === '' || value === undefined) return;
+      const list = map.get(name);
+      if (list === undefined) map.set(name, [value]);
+      else if (list.length < 64) list.push(value);
+    };
+    const bindTarget = (target: PyNode | undefined, value: PyNode | undefined): void => {
+      if (target?.type === 'attribute') push(this.attributes, field(target, 'attribute')?.text, value);
+      else for (const name of boundNames(target)) push(this.bindings, name, value);
+      // Tuple targets: a, self.b = value
+      for (const c of target?.type === 'pattern_list' || target?.type === 'tuple_pattern' ? target.children : []) {
+        if (c.type === 'attribute') push(this.attributes, field(c, 'attribute')?.text, value);
+      }
+    };
+    switch (n.type) {
+      case 'assignment':
+      case 'augmented_assignment':
+        bindTarget(field(n, 'left'), field(n, 'right'));
+        break;
+      case 'named_expression':
+        push(this.bindings, field(n, 'name')?.text, field(n, 'value'));
+        break;
+      case 'for_statement':
+      case 'for_in_clause':
+        bindTarget(field(n, 'left'), field(n, 'right'));
+        break;
+      case 'as_pattern':
+        for (const name of boundNames(field(n, 'alias'))) push(this.bindings, name, n.children[0]);
+        break;
+      case 'class_definition':
+        if (field(n, 'name')?.text !== undefined) this.classes.add(field(n, 'name')?.text ?? '');
+        break;
+      case 'function_definition': {
+        const name = field(n, 'name')?.text;
+        if (name === undefined) break;
+        if (!this.returns.has(name)) this.returns.set(name, []);
+        const stack = [...(field(n, 'body')?.children ?? [])];
+        for (let c = stack.pop(); c !== undefined; c = stack.pop()) {
+          if (c.type === 'function_definition' || c.type === 'lambda' || c.type === 'class_definition') continue;
+          if (c.type === 'return_statement' || c.type === 'yield') for (const v of c.children) push(this.returns, name, v);
+          else stack.push(...c.children);
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /**
+   * T-E2: why code given to eval is not the program's own, or undefined when it is built only from the program's
+   * values. Follows names, attributes and the functions of the file; every node costs budget, and running out
+   * counts as unknown (blocks).
+   */
+  private origin(n: PyNode | undefined, seen: Set<PyNode>): Origin | undefined {
+    if (n === undefined || seen.has(n)) return undefined;
+    if (--this.originBudget < 0) return 'budget';
+    seen.add(n);
+    switch (n.type) {
+      case 'string':
+      case 'concatenated_string': {
+        const v = this.value(n);
+        if (v?.decoded === true) return 'decoded';
+        if (typeof v?.v === 'string' && BLOB.test(v.v)) return 'blob';
+        return this.originOfAll(n.children.filter((c) => c.type === 'interpolation'), seen);
+      }
+      case 'identifier': {
+        const name = n.text ?? '';
+        if (this.scope.imports.has(name)) {
+          const ref = this.resolve(n);
+          // An imported value: a function or module is followed where it is called; data from another package is opaque.
+          if (ref?.kind === 'module' && ref.member !== '' && !ref.module.startsWith('.') && !STDLIB_VALUES.test(`${ref.module}.`)) return 'opaque';
+          this.originOpen = true;
+          return undefined;
+        }
+        const values = this.bindings.get(name);
+        if (values !== undefined) return this.originOfAll(values, seen);
+        if (!this.scope.isLocal(name) && !PY_BUILTIN_VALUES.has(name)) return 'opaque'; // bound elsewhere (a star import)
+        this.originOpen = true; // a parameter, function or import
+        return undefined;
+      }
+      case 'attribute': {
+        const ref = this.resolve(n);
+        this.originOpen = true;
+        if (ref?.kind === 'module') {
+          // sys.argv, os.sep, a module of the package: values of the runtime. A value of another package holds what
+          // the scan cannot see.
+          return ref.module.startsWith('.') || STDLIB_VALUES.test(`${ref.module}.`) ? undefined : 'opaque';
+        }
+        const values = this.attributes.get(field(n, 'attribute')?.text ?? '');
+        return this.origin(field(n, 'object'), seen) ?? (values === undefined ? undefined : this.originOfAll(values, seen));
+      }
+      case 'call':
+        return this.callOrigin(n, seen);
+      case 'lambda':
+      case 'function_definition':
+      case 'class_definition':
+      case 'comment':
+        return undefined;
+      default:
+        return this.originOfAll(n.children, seen);
+    }
+  }
+
+  private originOfAll(nodes: readonly PyNode[], seen: Set<PyNode>): Origin | undefined {
+    for (const c of nodes) {
+      const o = this.origin(c, seen);
+      if (o !== undefined) return o;
+    }
+    return undefined;
+  }
+
+  private callOrigin(n: PyNode, seen: Set<PyNode>): Origin | undefined {
+    const fn = field(n, 'function');
+    const args = argValues(field(n, 'arguments'));
+    const ref = this.resolve(fn);
+    if (ref !== undefined) {
+      const name = qualified(ref);
+      if (ref.obfuscated) return 'opaque';
+      if (FILE_OPENS.has(name)) {
+        if (!this.isFixedPath(args[0], 0)) return 'file';
+        this.originOpen = true; // the contents of a file the package ships: scanned as a file of its own
+        return undefined;
+      }
+      if (PASS_CALLS.has(name) || PASS_MODULES.test(`${name}.`) || PASS_MODULES.test(name)) return this.originOfAll(args, seen);
+      return 'opaque'; // a function of another module: what it returns is not visible here
+    }
+    if (fn?.type === 'identifier') {
+      const name = fn.text ?? '';
+      const returned = this.returns.get(name);
+      if (returned !== undefined) return this.originOfAll([...returned, ...args], seen);
+      if (this.classes.has(name)) return this.originOfAll(args, seen);
+      return this.origin(fn, seen) ?? this.originOfAll(args, seen);
+    }
+    if (fn?.type === 'attribute') {
+      const method = field(fn, 'attribute')?.text ?? '';
+      const receiver = field(fn, 'object');
+      if (PASS_METHODS.has(method)) return this.origin(receiver, seen) ?? this.originOfAll(args, seen);
+      if (method === 'open') {
+        // Path(...).open(): a file the package ships when the path is fixed in it.
+        if (!this.isFixedPath(receiver, 0)) return 'file';
+        this.originOpen = true;
+        return undefined;
+      }
+      const returned = this.returns.get(method); // self.helper(): a method defined in this file
+      if (returned !== undefined) return this.origin(receiver, seen) ?? this.originOfAll([...returned, ...args], seen);
+      return 'opaque';
+    }
+    return this.origin(fn, seen) ?? this.originOfAll(args, seen);
+  }
+
+  /** A path made of literals and the package's own location (__file__, its folder, joins of those). */
+  private isFixedPath(n: PyNode | undefined, depth: number): boolean {
+    if (n === undefined || depth > 12) return false;
+    if (typeof this.value(n)?.v === 'string') return true;
+    switch (n.type) {
+      case 'identifier': {
+        if (n.text === '__file__') return true;
+        const values = this.bindings.get(n.text ?? '');
+        return values !== undefined && values.length > 0 && values.every((v) => this.isFixedPath(v, depth + 1));
+      }
+      case 'binary_operator':
+        return (n.op === '+' || n.op === '/') && this.isFixedPath(field(n, 'left'), depth + 1) && this.isFixedPath(field(n, 'right'), depth + 1);
+      case 'attribute':
+        return field(n, 'attribute')?.text === 'parent' && this.isFixedPath(field(n, 'object'), depth + 1);
+      case 'parenthesized_expression':
+        return this.isFixedPath(n.children[0], depth + 1);
+      case 'call': {
+        const fn = field(n, 'function');
+        const ref = this.resolve(fn);
+        const name = ref === undefined ? '' : qualified(ref);
+        const pathCall = PATH_JOINS.has(name) || FILE_OPENS.has(name) || /^os\.path\.(?:dirname|abspath|realpath|normpath|expanduser)$/.test(name);
+        const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
+        if (method === 'joinpath' || method === 'resolve' || method === 'absolute' || method === 'with_suffix') {
+          return this.isFixedPath(field(fn, 'object'), depth + 1) && positional(field(n, 'arguments')).every((a) => this.isFixedPath(a, depth + 1));
+        }
+        return pathCall && positional(field(n, 'arguments')).every((a) => this.isFixedPath(a, depth + 1));
+      }
+      default:
+        return false;
+    }
   }
 
   private markDocstring(n: PyNode): void {
@@ -742,8 +987,11 @@ class Analysis {
       if (c.decoded || c.folded) this.out.payload(String(c.v), n.line);
       return;
     }
-    this.hit('py.eval-dynamic', n);
-    this.dynamicExec ??= n;
+    this.originBudget = ORIGIN_BUDGET;
+    this.originOpen = false;
+    const origin = this.origin(code, new Set());
+    // Built only from literals, yet too long or too deep to fold: what it runs was never checked (T-B5).
+    this.evals.push({ node: n, origin: origin ?? (this.originOpen ? undefined : 'budget') });
   }
 
   /** __import__ / importlib.import_module / runpy (T-E2). */
