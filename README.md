@@ -207,7 +207,8 @@ would need a measured probability that static analysis cannot give, a low score 
 attacker could tune code until the number drops. One strong finding is enough for `BLOCK`; clean-looking
 code elsewhere in the package does not dilute it.
 
-What we did measure is how much known malware the scanner catches. We took a fixed random sample of 957
+What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
+packages. For the first, we took a fixed random sample of 957
 packages from Datadog's [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset)
 and scanned them with v0.2.4 plus the unreleased changes (commit `424a913`, December 2026, without `--osv`).
 The samples were decrypted and read in memory only, never written to disk or run.
@@ -223,10 +224,7 @@ The samples were decrypted and read in memory only, never written to disk or run
 How to read it:
 
 - **This is the share of known malware that gets flagged, not the chance that a flagged package is
-  malicious.** We have not measured the false-alarm rate on a representative set of legitimate packages.
-  Legitimate packages do get `REVIEW` and `BLOCK` too: in our December scan of 666 real packages, about one
-  in four was blocked at first, mostly by false alarms that we have since fixed
-  ([scan report](docs/scan-report-2026-12.md)).
+  malicious.** Legitimate packages get flagged too; see the next table.
 - `INCOMPLETE` is not counted as caught, although an installer that only accepts exit code 0 still stops.
 - Many missed AI skills look like ordinary tools and turn harmful only through their wording (for example,
   asking the agent to send data to a server that the description presents as normal). Telling those apart
@@ -234,6 +232,40 @@ How to read it:
 - The dataset is public and we fixed rules after looking at what was missed, so these numbers are likely
   higher than for malware the scanner has never seen. `--osv` was left out because most of these samples are
   already listed in OSV, which would make the numbers meaningless.
+
+#### False alarms on legitimate packages
+
+We also scanned a fixed random sample of 750 legitimate packages with the same commit (December 2026): 200
+of the 5,000 most-used npm packages, 200 of the 5,000 most-downloaded PyPI packages, 200 MCP servers from the
+official MCP registry that are published on npm or PyPI, and 150 skills published by the companies
+themselves (Anthropic, OpenAI, Microsoft, Hugging Face, Cloudflare, Stripe, Vercel, Google, Supabase). We
+reviewed every `BLOCK`: none was malware. One MCP server ships obfuscated code, which is not proof of malice.
+
+| Group                               | Packages | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` |
+| ----------------------------------- | -------: | ------: | -------: | -----------: | ------------: |
+| Popular npm packages                | 200      | 4.5%    | 31.0%    | 3.0%         | 61.5%         |
+| Popular PyPI packages               | 200      | 19.0%   | 35.5%    | 5.5%         | 40.0%         |
+| MCP servers from the official registry | 200   | 18.5%   | 45.5%    | 2.0%         | 34.0%         |
+| Skills published by vendors         | 150      | 6.0%    | 10.0%    | 0.7%         | 83.3%         |
+
+Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
+(29.7% of malicious skills are blocked, 6.0% of vendor skills). For packages it is weaker: 24.3% of malicious
+npm packages are blocked against 4.5% of popular ones, and 46.3% of malicious PyPI packages against 19.0% of
+popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
+servers get one, because ordinary code also reaches the network or runs commands without saying so.
+
+The most common false `BLOCK`s:
+
+- `eval`, `exec`, `compile` or `new Function` on built code in template engines and code generators.
+- Dynamic imports (`importlib.import_module(name)`, `require(path)`) counted as download-and-execute.
+- Code that reads its own tool's credentials or config (Docker, Kubernetes, AWS SSO cache) without the
+  description saying so.
+- Documented install steps that pipe a downloaded script into a shell. These stay a `BLOCK` on purpose: the
+  script is not pinned.
+- Security tools, prompt-injection defenses and documentation that quote attack strings, and minified
+  bundles whose text happens to look like a shell command.
+
+We will fix these classes and measure again on a new random sample, so the fixes are not tuned to this one.
 
 ### Known limits
 

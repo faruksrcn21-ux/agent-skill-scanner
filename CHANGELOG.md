@@ -62,8 +62,10 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   undeclared network access. No verdict changes on the 79 popular skills and MCP servers; prose that says
   "for curl, send `Authorization: Bearer $(...)`" counts as a header.
 - README: a "Detection rate" section with the measured share of known malware that is flagged (957 samples from
-  Datadog's dataset), how it was measured, why the scanner gives no per-package percentage, and what the numbers
-  do not show (no measured false-alarm rate).
+  Datadog's dataset), the false alarms on 750 randomly picked legitimate packages, MCP servers and vendor skills
+  (`BLOCK` on 4.5% of popular npm packages, 19.0% of popular PyPI packages, 18.5% of registry MCP servers and 6.0%
+  of vendor skills; none of the blocks was malware), the most common false-alarm classes, and why the scanner
+  gives no per-package percentage.
 
 ### Changed
 
