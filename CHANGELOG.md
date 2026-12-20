@@ -6,6 +6,13 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Script in HTML pages (T-E3). Inline script in `.html`, `.htm` and `.xhtml` files is read as JavaScript with
+  the code rules. `file.html-script-exfil` (block): script in a script tag, an event attribute or a `javascript:`
+  link reads cookies, the whole local or session storage or the list of databases and sends it to another host.
+  Script alone is no finding, and what page script reaches is no evidence for the claims. A server template that
+  does not parse is read again with its tags blanked (`{{ x }}`, `<%= x %>`, `@@NAME@@`); it must then parse in
+  full, or the parse error stands. No verdict changed on 957 malware samples, 600 legitimate packages or 353
+  vendor skills.
 - Script in SVG images and markdown, and code cloned from elsewhere (T-E3, T-E5), found by going through the AI
   skills of the DataDog dataset that showed no findings. `file.svg-script` (review): an SVG holds a script tag,
   an event attribute or a `javascript:` link, which a browser runs when it opens the image; the script is read as

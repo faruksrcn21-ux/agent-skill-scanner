@@ -8,6 +8,7 @@ export const RULE_ISSUES = {
   'file.extension-mismatch': ['T-E3', 'review', 'File content does not match its extension.'],
   'file.minified-code': ['T-E3', 'review', 'File is minified; code review by a human is impractical.'],
   'file.svg-script': ['T-E3', 'review', 'SVG image holds script (a script tag, an event attribute or a javascript: link), which a browser runs when it opens the image; an icon has no need for it.'],
+  'file.html-script-exfil': ['T-E3', 'block', 'HTML page holds script that reads what the browser keeps (cookies, the whole local or session storage) and sends it to another host when the page is opened.'],
   'file.svg-script-network': ['T-E3', 'block', 'SVG image holds script that sends requests or loads code from elsewhere when a browser opens the image (a skill page, a README).'],
 
   // Unicode tricks (T-E6).

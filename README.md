@@ -194,7 +194,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
 | Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
 | Dependencies             | Install scripts (`postinstall`, `binding.gyp`), dependencies from git, URLs, local paths or other package indexes, versions that accept anything (`*`, `latest`) (`deps.*`) |
-| Files                    | Executables, unknown binaries, content that does not match its extension, minified code, script inside SVG images (`file.*`); HTML in markdown that runs script (`md.html-script`) |
+| Files                    | Executables, unknown binaries, content that does not match its extension, minified code, script inside SVG images, HTML pages that steal what the browser keeps (`file.*`); HTML in markdown that runs script (`md.html-script`) |
 | Archives and limits      | Path traversal, links, zip bombs, size, count, depth and time limits (`extract.*`, `rules.budget-exhausted`) |
 
 Manifests that are read for claims: `SKILL.md` frontmatter, `package.json` and MCP `server.json`. Jupyter
@@ -340,6 +340,22 @@ review; nothing else in the 957 malware samples changed. On 353 vendor skills no
 fourth sample of 600 legitimate packages no verdict changed; the markdown check fired once, on an escaped
 `\<script>` in prose, which is now ignored.
 
+#### Script in HTML pages
+
+A page shipped with a package (a dashboard, a report template) runs its script when it is opened. Inline script in
+`.html`, `.htm` and `.xhtml` files is now read as JavaScript with the code rules. Pages with script are common in
+legitimate packages, so script alone is no finding: `file.html-script-exfil` (block) needs script, in a script tag,
+an event attribute or a `javascript:` link, that reads what the browser keeps (cookies, the whole local or session
+storage, the list of databases) and sends it to another host. Reading one setting by name, writing a cookie or
+sending to the page's own server does not count. A server template (`{{ x }}`, `<%= x %>`, `@@NAME@@`) is read
+again with its tags blanked when it does not parse as written. What page script reaches is the browser's, so it is
+no evidence for the claims.
+
+No verdict changed in the 957 malware samples or on the fourth sample of 600 legitimate packages. The theft check
+fired on one malicious npm package that was already blocked; few samples ship pages with script. In legitimate
+packages two single-file pages bundle a library that compiles code with `new Function`, a review as in a `.js`
+file. On 353 vendor skills nothing fired.
+
 What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 
 - `eval`, `exec`, `compile` or `new Function` on code the scan cannot trace to the program's own values, in
@@ -358,8 +374,9 @@ What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 - Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
   declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
   `setup.py`. Known malicious dependencies are found only with `--osv`, and only those already in OSV.
-- Scripts are read in JavaScript, Python, shell, notebooks, markdown code blocks and SVG images. Script inside
-  `.html` files and code in other languages (Ruby, PHP, Go, Perl) only goes through the text and shell rules.
+- Scripts are read in JavaScript, Python, shell, notebooks, markdown code blocks, SVG images and HTML pages. Code
+  in other languages (Ruby, PHP, Go, Perl) only goes through the text and shell rules. A page that only loads a
+  script from a CDN is not a finding, even when the script is a malicious package served by the CDN.
 - Default limits: 5 MiB per file, 5000 files, 200 MiB in total, 5 minutes per scan. Anything over a limit is
   reported as `INCOMPLETE`, not skipped silently.
 

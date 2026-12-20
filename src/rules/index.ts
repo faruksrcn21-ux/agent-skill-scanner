@@ -19,7 +19,7 @@ import { type Hit, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
-import { sendsFromBrowser, svgScripts } from './text/markup.ts';
+import { blankTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
 import { scanShell } from './text/shell.ts';
 import { scanUnicode } from './text/unicode.ts';
 
@@ -86,6 +86,34 @@ async function analyzeSvg(ctx: Context, path: string, text: string): Promise<voi
     } else ctx.sink.addFinding(parseFailureFinding(result.reason, path));
   }
   ctx.sink.add(network ? 'file.svg-script-network' : 'file.svg-script', path, svg.line, svg.excerpt);
+}
+
+const HTML = /\.(?:html?|xhtml)$/i;
+
+/**
+ * T-E3: a page runs its script when it is opened. The code rules read its inline script. What the script reaches is
+ * the browser's, not what the package does when it runs, so it is no evidence for the claims. Pages with script are
+ * common, so the page itself is a finding only when it steals what the browser keeps.
+ */
+async function analyzeHtml(ctx: Context, path: string, text: string): Promise<void> {
+  const page = htmlScripts(text);
+  if (page === undefined) return;
+  let network = false;
+  if (page.code.trim() !== '') {
+    let result = await ctx.code().analyze(page.code, path, 'js');
+    // A server template ({{ x }}, <%= x %>) does not parse as JavaScript: read it again with its tags blanked. The
+    // blanked script must parse in full, or the first result, which holds the parse error, stands (T-G6).
+    const parseError = (r: typeof result): boolean => r.ok && r.hits.some((h) => h.issue === 'js.parse-error');
+    const blanked = blankTemplates(page.code);
+    if (parseError(result) && blanked !== page.code) {
+      const again = await ctx.code().analyze(blanked, path, 'js');
+      if (again.ok && !parseError(again)) result = again;
+    }
+    if (!result.ok) return ctx.sink.addFinding(parseFailureFinding(result.reason, path));
+    ctx.sink.addHits(result.hits, path);
+    network = result.caps.some((c) => c.cap === 'network');
+  }
+  if (stealsFromBrowser(page.code, page.handlers, network)) ctx.sink.add('file.html-script-exfil', path, page.line, page.excerpt);
 }
 
 async function analyzeNotebook(ctx: Context, path: string, text: string): Promise<void> {
@@ -192,6 +220,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       break;
     case 'text':
       if (SVG.test(path)) await analyzeSvg(ctx, path, text);
+      if (HTML.test(path)) await analyzeHtml(ctx, path, text);
       if (manifestKind(path) === 'pyproject') manifest(pyprojectManifest(text));
       if (manifestKind(path) === 'core-metadata') manifest(coreMetadataManifest(text));
       if (isRequirementsFile(path)) sink.addHits(requirementsDeps(text), path); // T-E13
