@@ -42,6 +42,10 @@ const PATTERNS: readonly SecretPattern[] = [
   { kind: 'npm-token', re: /\bnpm_[A-Za-z0-9]{36}\b/dg, group: 0, keep: 6 },
   { kind: 'huggingface-token', re: /\bhf_[A-Za-z0-9]{30,}/dg, group: 0, keep: 5 },
   { kind: 'jwt', re: /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/dg, group: 0, keep: 5 },
+  // Webhooks and bots whose secret is part of the address: the address before the secret stays readable.
+  { kind: 'discord-webhook', re: /\bdiscord(?:app)?\.com\/api\/(?:v\d{1,2}\/)?webhooks\/\d{15,22}\/([\w-]{40,100})/dgi, group: 1, keep: 0 },
+  { kind: 'slack-webhook', re: /\bhooks\.slack\.com\/(?:services|workflows|triggers)\/([\w/]{10,120})/dg, group: 1, keep: 0 },
+  { kind: 'telegram-bot-token', re: /(?:\bbot|(?<![\w:]))\d{6,12}:([A-Za-z0-9_-]{30,60})(?![\w-])/dg, group: 1, keep: 0 },
 ];
 
 /**

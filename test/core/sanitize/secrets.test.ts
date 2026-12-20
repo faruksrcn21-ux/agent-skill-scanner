@@ -58,6 +58,26 @@ describe('T-G5 secret masking', () => {
     expect(out).toBe(`api_key = "…[masked credential, ${secret.length} chars]"`);
   });
 
+  it('masks the secret of a Discord webhook address, keeping the address before it', () => {
+    const secret = fake.discordWebhookSecret();
+    const address = `discord.com/api/webhooks/${'1'.repeat(18)}/`;
+    expect(maskSecrets(`post('${address}${secret}')`)).toBe(`post('${address}…[masked discord-webhook, 68 chars]')`);
+  });
+
+  it('masks the path of a Slack webhook address', () => {
+    const path = fake.slackWebhookPath();
+    expect(maskSecrets(`url = hooks.slack.com/services/${path}`)).toBe(`url = hooks.slack.com/services/…[masked slack-webhook, ${path.length} chars]`);
+  });
+
+  it.each([
+    ['in a bot address', (t: string) => `api.telegram.org/bot${t}/sendMessage`],
+    ['on its own', (t: string) => `bot = Bot("${t}")`],
+  ])('masks a Telegram bot token %s, keeping the bot id', (_label, wrap) => {
+    const secret = fake.telegramBotSecret();
+    const out = maskSecrets(wrap(`${'7'.repeat(10)}:${secret}`));
+    expect(out).toBe(wrap(`7777777777:…[masked telegram-bot-token, ${secret.length} chars]`));
+  });
+
   it('masks several secrets in one text', () => {
     const out = maskSecrets(`${fake.github()} and ${fake.aws()}`);
     expect(out).toMatch(/^ghp_Ab…\[masked github-token, 40 chars\] and AKIAAB…\[masked aws-access-key, 20 chars\]$/);
@@ -74,6 +94,9 @@ describe('T-G5 no false alarms (negative)', () => {
     'see https://example.invalid/docs and http://user@example.invalid/',
     'password = os.environ',
     'The skill reads secret files: ~/.ssh/id_rsa',
+    'meeting at 12:30, build 1700000000:done',
+    'discord.com/api/webhooks/{id}/{token} and hooks.slack.com/services/',
+    'listen on 0.0.0.0:8080 or localhost:3000',
   ])('%s', (text) => {
     expect(maskSecrets(text)).toBe(text);
   });

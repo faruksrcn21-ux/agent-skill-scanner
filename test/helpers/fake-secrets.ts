@@ -18,4 +18,8 @@ export const fake = {
   privateKey: () =>
     ['-----BEGIN ', 'RSA PRIVATE KEY-----\n', `${body(64)}\n`.repeat(5), '-----END ', 'RSA PRIVATE KEY-----'].join(''),
   password: () => body(14, 'hunter2xyz'),
+  /** Secrets of webhook and bot addresses, without the host (the T-J2 guard keeps real hosts out of URLs here). */
+  discordWebhookSecret: () => body(68, 'Ab3-Xy9_Qz'),
+  slackWebhookPath: () => ['T', body(10, 'ABCDEFGH23'), '/B', body(10, 'ABCDEFGH23'), '/', body(24)].join(''),
+  telegramBotSecret: () => ['AA', body(33)].join(''),
 };
