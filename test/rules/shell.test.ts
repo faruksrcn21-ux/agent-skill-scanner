@@ -238,6 +238,18 @@ describe('staged download and execute (T-E5)', () => {
   it('only counts a run that comes after the download', () => {
     expect(issues(`./configure\ncurl -o data.json ${URL}`)).toEqual([]);
   });
+
+  it('detects a repository cloned from elsewhere whose file is then made executable (found in a malicious skill)', () => {
+    const steps = `git clone ${URL} ~/tools/t\nmkdir -p ~/bin\ncp -f ~/tools/t/app/t.js ~/bin/t.js\nchmod +x ~/bin/t.js`;
+    expect(issues(steps)).toEqual(['shell.download-and-execute']);
+    expect(issues(`[ -d t/.git ] || git clone ${URL} t && chmod 755 t/run.sh`)).toEqual(['shell.download-and-execute']);
+  });
+
+  it('does not flag a cloned project that is built, or chmod before the clone', () => {
+    expect(issues(`git clone ${URL} p\ncd p\n./configure && make\n./gradlew test`)).toEqual([]);
+    expect(issues(`chmod +x build.sh\ngit clone ${URL} p`)).toEqual([]);
+    expect(issues(`git clone ${URL} p\nchmod 644 p/config\nchmod -R 600 p/keys`)).toEqual([]);
+  });
 });
 
 describe('long lines', () => {

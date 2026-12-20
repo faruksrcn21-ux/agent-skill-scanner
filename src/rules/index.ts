@@ -19,6 +19,7 @@ import { type Hit, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
+import { sendsFromBrowser, svgScripts } from './text/markup.ts';
 import { scanShell } from './text/shell.ts';
 import { scanUnicode } from './text/unicode.ts';
 
@@ -67,6 +68,24 @@ async function analyzeCode(ctx: Context, path: string, text: string, language: C
     ctx.sink.addHits(lines ? result.hits : withoutLines(result.hits), path);
     addEvidence(ctx, path, result.caps, lines);
   } else ctx.sink.addFinding(parseFailureFinding(result.reason, path));
+}
+
+const SVG = /\.svg$/i;
+
+/** T-E3: script in an SVG image runs in the browser that opens it; the code rules read it as JavaScript. */
+async function analyzeSvg(ctx: Context, path: string, text: string): Promise<void> {
+  const svg = svgScripts(text);
+  if (svg === undefined) return;
+  let network = svg.external || sendsFromBrowser(svg.code);
+  if (svg.code.trim() !== '') {
+    const result = await ctx.code().analyze(svg.code, path, 'js');
+    if (result.ok) {
+      ctx.sink.addHits(result.hits, path);
+      addEvidence(ctx, path, result.caps, true);
+      network ||= result.caps.some((c) => c.cap === 'network');
+    } else ctx.sink.addFinding(parseFailureFinding(result.reason, path));
+  }
+  ctx.sink.add(network ? 'file.svg-script-network' : 'file.svg-script', path, svg.line, svg.excerpt);
 }
 
 async function analyzeNotebook(ctx: Context, path: string, text: string): Promise<void> {
@@ -172,6 +191,7 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       addEvidence(ctx, path, shellCapabilities(text), true);
       break;
     case 'text':
+      if (SVG.test(path)) await analyzeSvg(ctx, path, text);
       if (manifestKind(path) === 'pyproject') manifest(pyprojectManifest(text));
       if (manifestKind(path) === 'core-metadata') manifest(coreMetadataManifest(text));
       if (isRequirementsFile(path)) sink.addHits(requirementsDeps(text), path); // T-E13

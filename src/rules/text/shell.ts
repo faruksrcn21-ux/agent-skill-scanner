@@ -169,6 +169,12 @@ const DOWNLOAD_TO_FILE: readonly Rule[] = [
   { issue: 'shell.download-and-execute', first: /\b(?:iwr|invoke-webrequest)\b/, then: /\s-outfile\b/g },
   { issue: 'shell.download-and-execute', first: /\bdownloadfile\s{0,5}\(/ },
 ];
+/**
+ * A repository cloned from elsewhere, then a file made executable: the code is not pinned, like a download. Only
+ * chmod counts after a clone; running `./configure` or `./gradlew` from a cloned project is how builds start.
+ */
+const CLONE = /\bgit\s{1,5}clone\b/;
+const MAKE_EXECUTABLE = /\bchmod\s{1,5}(?:-\S{1,5}\s{1,5})?(?:[ugoa]{0,3}\+x|[0-7]{0,1}[1357][0-7]{2})\b/;
 const RUN_DOWNLOADED = /\bchmod\s{1,5}(?:-\S{1,5}\s{1,5})?(?:[ugoa]{0,3}\+x|[0-7]{3,4})\b|\bstart-process\b|(?:^|[|&]\s{0,5}|\s)\.\/[\w.-]{1,100}/;
 
 /** Command separators. A single "&" is not one: it also appears in redirections such as 2>&1. */
@@ -218,6 +224,7 @@ export function scanShell(text: string): Hit[] {
     if (!hits.has(issue)) hits.set(issue, { issue, line, excerpt: excerpt.trim().slice(0, 160) });
   };
   let downloaded = false;
+  let cloned = false;
   let run: { line: number; text: string } | undefined;
   const held = new Map<string, Held>();
   for (const { text: raw, line } of logicalLines(text)) {
@@ -228,8 +235,9 @@ export function scanShell(text: string): Hit[] {
         // T-E10: looking for a container, virtual machine or analysis tool, to behave well only there.
         if (isSandboxArtifact(command)) note('shell.sandbox-detection', line, chunk);
         // T-E5, staged: a download to a file, later made executable or run.
-        if (downloaded && run === undefined && RUN_DOWNLOADED.test(command)) run = { line, text: chunk };
+        if (run === undefined && ((downloaded && RUN_DOWNLOADED.test(command)) || (cloned && MAKE_EXECUTABLE.test(command)))) run = { line, text: chunk };
         if (!downloaded && DOWNLOAD_TO_FILE.some((r) => matches(r, command))) downloaded = true;
+        if (!cloned && CLONE.test(command)) cloned = true;
       }
     }
   }

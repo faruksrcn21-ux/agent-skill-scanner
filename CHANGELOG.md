@@ -6,6 +6,15 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Script in SVG images and markdown, and code cloned from elsewhere (T-E3, T-E5), found by going through the AI
+  skills of the DataDog dataset that showed no findings. `file.svg-script` (review): an SVG holds a script tag,
+  an event attribute or a `javascript:` link, which a browser runs when it opens the image; the script is read as
+  JavaScript with the code rules, and `file.svg-script-network` (block) when it sends requests or loads code from
+  elsewhere (one skill's logo sent cookies and local storage away). `md.html-script` (review): markdown HTML that
+  runs script outside code blocks and inline code (`<img onerror=...>`); escaped `\<script>` and JSX handlers in
+  MDX do not count. `shell.download-and-execute` now also covers `git clone` followed by `chmod +x`. Malicious AI
+  skills caught: 62.4% to 64.9%; no verdict changed on 600 legitimate packages, and none of the three fired on 353
+  vendor skills.
 - Known malicious packages from OSV (T-E13), with the new `--osv` option: the scanner never installs
   dependencies, so a package could pull in malware the scan never saw. The package itself, the packages it bundles
   and its dependencies, read from `package.json`, `package-lock.json`, `npm-shrinkwrap.json`, `requirements*.txt`

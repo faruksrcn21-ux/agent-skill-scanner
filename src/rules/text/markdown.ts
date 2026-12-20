@@ -3,6 +3,7 @@
 // The full text, hidden parts included, also goes through the instruction and shell rules.
 // T-B5: comments are found with indexOf; every regex has bounded repetition and disjoint classes.
 import type { Hit, RuleIssue } from '../sink.ts';
+import { tagRunsScript } from './markup.ts';
 import { LineIndex } from './normalize.ts';
 
 export interface Frontmatter {
@@ -196,6 +197,27 @@ function scanProseLine(line: string, offset: number, note: (issue: RuleIssue, in
   }
   const lower = line.toLowerCase();
   if (HIDDEN_ATTRIBUTE.test(lower) || HIDDEN_STYLE.test(lower)) note('md.hidden-html', offset, line);
+  if (runsScript(line)) note('md.html-script', offset, line);
+}
+
+const MAX_TAG = 4000;
+const INLINE_CODE = /`[^`\n]{0,2000}`/g;
+
+/**
+ * T-E3: raw HTML that runs script when the markdown is rendered: a script tag, an event attribute (onerror=) or a
+ * javascript: link. Inline code (`<script>`) is text, and code blocks never reach here.
+ */
+function runsScript(line: string): boolean {
+  const html = line.replace(INLINE_CODE, ' ');
+  for (let i = html.indexOf('<'); i !== -1; i = html.indexOf('<', i + 1)) {
+    if (html[i - 1] === '\\') continue; // \<script> is an escaped "<": text, not a tag
+    const end = html.indexOf('>', i + 1);
+    // A tag that does not close on this line is checked once, up to a bound, so the scan stays linear (T-B5).
+    if (tagRunsScript(html.slice(i, end === -1 ? i + MAX_TAG : Math.min(end + 1, i + MAX_TAG)))) return true;
+    if (end === -1) break;
+    i = end;
+  }
+  return false;
 }
 
 /**

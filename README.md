@@ -194,7 +194,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
 | Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
 | Dependencies             | Install scripts (`postinstall`, `binding.gyp`), dependencies from git, URLs, local paths or other package indexes, versions that accept anything (`*`, `latest`) (`deps.*`) |
-| Files                    | Executables, unknown binaries, content that does not match its extension, minified code (`file.*`) |
+| Files                    | Executables, unknown binaries, content that does not match its extension, minified code, script inside SVG images (`file.*`); HTML in markdown that runs script (`md.html-script`) |
 | Archives and limits      | Path traversal, links, zip bombs, size, count, depth and time limits (`extract.*`, `rules.budget-exhausted`) |
 
 Manifests that are read for claims: `SKILL.md` frontmatter, `package.json` and MCP `server.json`. Jupyter
@@ -209,8 +209,8 @@ code elsewhere in the package does not dilute it.
 
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
-listed below, without `--osv`; the malware table also includes the `eval` and path changes described at the
-end.
+listed below, without `--osv`; the malware table also includes the `eval`, path and
+AI-skill changes described at the end.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -222,7 +222,7 @@ samples were decrypted and read in memory only, never written to disk or run.
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
 | PyPI, written to be malicious      | 300     | 138     | 134      | 4            | 24            | 90.7%                       |
 | PyPI, hijacked versions of real libraries | 15 | 9     | 1        | 5            | 0             | 66.7%                       |
-| AI agent skills                    | 202     | 58      | 68       | 0            | 76            | 62.4%                       |
+| AI agent skills                    | 202     | 62      | 69       | 0            | 71            | 64.9%                       |
 
 How to read it:
 
@@ -231,7 +231,9 @@ How to read it:
 - `INCOMPLETE` is not counted as caught, although an installer that only accepts exit code 0 still stops.
 - Many missed AI skills look like ordinary tools and turn harmful only through their wording (for example,
   asking the agent to send data to a server that the description presents as normal). Telling those apart
-  from legitimate skills needs an understanding of meaning that rules do not have.
+  from legitimate skills needs an understanding of meaning that rules do not have. Some missed samples are
+  not malware: two are test fixtures of another scanner that their own `_expected.json` marks as clean, and
+  others are vulnerable code (an SQL injection, an endless loop) rather than code that attacks the user.
 - The dataset is public and we fixed rules after looking at what was missed, so these numbers are likely
   higher than for malware the scanner has never seen. `--osv` was left out because most of these samples are
   already listed in OSV, which would make the numbers meaningless.
@@ -252,7 +254,7 @@ malware.
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.7%         | 87.3%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
-(28.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.0% of malicious
+(30.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.0% of malicious
 npm packages are blocked against 5.5% of popular ones, and 46.0% of malicious PyPI packages against 15.0% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
@@ -319,6 +321,25 @@ On the 957 malware samples nothing went from caught to missed. One npm sample we
 its block came only from `require('./lib/cookies')`, a module name; what it really does, start a detached
 `node` process, is still a review.
 
+#### Script in images and markdown, and code cloned from elsewhere
+
+We went through the 76 AI skills that showed no findings. Three new checks came out of it:
+
+- An SVG image that holds script (`file.svg-script`, a review) runs it when a browser opens the image: a skill
+  page, a README. One missed skill had a logo that collected cookies and local storage and sent them away. The
+  script is now read as JavaScript with the code rules, and blocks (`file.svg-script-network`) when it sends
+  requests or loads code from elsewhere.
+- HTML in markdown that runs script outside code blocks (`<script>`, `onerror=`, `javascript:` links) is
+  `md.html-script`, a review: a page that renders the file runs it.
+- A repository cloned with `git clone` and a file then made executable with `chmod` is staged loading, like a
+  download that is run (`shell.download-and-execute`). Running `./configure` in a cloned project does not
+  count.
+
+On the 202 malicious AI skills, five more are caught (62.4% to 64.9%), all of them now blocked except one
+review; nothing else in the 957 malware samples changed. On 353 vendor skills none of the three fired. On the
+fourth sample of 600 legitimate packages no verdict changed; the markdown check fired once, on an escaped
+`\<script>` in prose, which is now ignored.
+
 What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 
 - `eval`, `exec`, `compile` or `new Function` on code the scan cannot trace to the program's own values, in
@@ -337,6 +358,8 @@ What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 - Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
   declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
   `setup.py`. Known malicious dependencies are found only with `--osv`, and only those already in OSV.
+- Scripts are read in JavaScript, Python, shell, notebooks, markdown code blocks and SVG images. Script inside
+  `.html` files and code in other languages (Ruby, PHP, Go, Perl) only goes through the text and shell rules.
 - Default limits: 5 MiB per file, 5000 files, 200 MiB in total, 5 minutes per scan. Anything over a limit is
   reported as `INCOMPLETE`, not skipped silently.
 

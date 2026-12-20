@@ -7,6 +7,8 @@ export const RULE_ISSUES = {
   'file.unknown-binary': ['T-E3', 'review', 'File is binary data of an unknown type.'],
   'file.extension-mismatch': ['T-E3', 'review', 'File content does not match its extension.'],
   'file.minified-code': ['T-E3', 'review', 'File is minified; code review by a human is impractical.'],
+  'file.svg-script': ['T-E3', 'review', 'SVG image holds script (a script tag, an event attribute or a javascript: link), which a browser runs when it opens the image; an icon has no need for it.'],
+  'file.svg-script-network': ['T-E3', 'block', 'SVG image holds script that sends requests or loads code from elsewhere when a browser opens the image (a skill page, a README).'],
 
   // Unicode tricks (T-E6).
   'text.unicode-tags': ['T-E6', 'block', 'Invisible Unicode tag characters (hidden text that agents can read).'],
@@ -33,6 +35,7 @@ export const RULE_ISSUES = {
   'md.offscreen-text': ['T-E7', 'review', 'Markdown pushes text off-screen with a long run of whitespace or a very long line.'],
   'md.frontmatter-not-yaml': ['T-A4', 'review', 'Frontmatter is not valid YAML (often an unquoted ": " in a value), so it was read as plain key: value lines; an agent may read it differently, so check its name and description.'],
   'md.executable-frontmatter': ['T-E3', 'block', 'Markdown opens a ---js front matter block, which gray-matter (used by many skill loaders and documentation tools) runs with eval when it reads the file.'],
+  'md.html-script': ['T-E3', 'review', 'Markdown holds HTML that runs script (a script tag, an event attribute such as onerror= or a javascript: link) outside code blocks; a page that renders the file runs it.'],
   'md.preload-command': ['T-E4', 'review', 'Skill runs a shell command when it is loaded (!`command` syntax).'],
 
   // Commands for the agent or the shell (T-E1, T-E4, T-E5, T-E10).
