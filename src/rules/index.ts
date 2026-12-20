@@ -17,6 +17,7 @@ import { isJsoncFile, stripJsonc } from './jsonc.ts';
 import { notebookParts } from './notebook.ts';
 import { type Hit, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
+import { scanCollectors } from './text/collectors.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
 import { blankTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
@@ -165,6 +166,9 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // T-E4: programs fetched and run by hand. Prose only: code that opens a protected archive, as zip libraries do,
   // is behavior for the code rules, and JSON and source maps (read as text) hold code and readmes on one line.
   if (!isCode && !SOURCE_MAP.test(path)) sink.addHits(scanInstallers(text), path, 0, docs ? 'docs' : undefined);
+  // T-E5: a fixed outside address that collects what is sent to it. Not in documentation for people, which names
+  // these services to explain them; in markdown an agent follows, only as an address or next to a network command.
+  if (!docs) sink.addHits(scanCollectors(text, kind === 'markdown'), path);
 
   const parsed = async (outcome: Promise<ParseOutcome>): Promise<SafeData | undefined> => {
     const result = await outcome;

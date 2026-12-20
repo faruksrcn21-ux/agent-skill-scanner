@@ -6,6 +6,13 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Addresses that collect what is sent to them (T-E5). `text.collection-endpoint` (block): a public request
+  catcher (the interactsh `oast.*` servers, Burp Collaborator, `webhook.site`, Pipedream request bins and
+  similar) or a Discord, Slack or Telegram webhook or bot address with its secret, in any file but documentation
+  for people; in markdown an agent follows, only as an address or next to a network command. Placeholders do not
+  count. Most malicious npm and PyPI packages that got only a review were such probes: blocked npm packages went
+  from 24.0% to 54.5%, PyPI from 46.0% to 65.0%. On 1,926 legitimate packages it fired twice, on packages already
+  blocked.
 - Script in HTML pages (T-E3). Inline script in `.html`, `.htm` and `.xhtml` files is read as JavaScript with
   the code rules. `file.html-script-exfil` (block): script in a script tag, an event attribute or a `javascript:`
   link reads cookies, the whole local or session storage or the list of databases and sends it to another host.
@@ -166,6 +173,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   no package with the first, `BLOCK` goes from 6.0% to 5.5% (popular npm), 17.0% to 15.0% (popular PyPI) and
   13.5% to 12.5% (registry MCP servers). One malware sample of 957 loses its `BLOCK` and becomes a `REVIEW`: a
   hijacked PyPI library blocked only for the `import_module(name)` shape the real library also has.
+
+### Fixed
+
+- Secrets of Discord and Slack webhook addresses and Telegram bot tokens are masked in excerpts (T-G5). None of
+  the masking patterns knew them, so a package with such an address in its code showed the secret in the
+  excerpt of any finding on that line.
 
 ## 0.2.4 — 2026-12-17
 

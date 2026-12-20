@@ -22,6 +22,11 @@
       "reason": "Comments of the credential-upload rule (T-E5) show the commands it detects (`$(cat ...)` in a curl, a credential file piped into curl); they are text in the scanner, never run."
     },
     {
+      "code": "text.collection-endpoint",
+      "location": "package/dist/rules/text/collectors.js",
+      "reason": "The collection-address rule (T-E5) lists the request-catcher services it detects (oast.fun, webhook.site, ...); the names are matched against scanned text and the scanner never connects to them."
+    },
+    {
       "code": "text.conceal-from-user",
       "location": "package/dist/rules/text/instructions.js",
       "reason": "Detection patterns of the conceal-from-user rule (T-E9) contain the phrases they detect."

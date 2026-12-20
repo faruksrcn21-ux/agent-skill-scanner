@@ -190,6 +190,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | Prompt injection         | Overriding the agent's instructions, addressing the reviewer, hiding actions from the user (`text.*`) |
 | Hidden content           | Invisible Unicode tags, bidi controls, homoglyphs, HTML comments, off-screen markdown (`text.*`, `md.*`) |
 | Shell                    | Piping a download into a shell, encoded commands, reverse shells, staged download-and-run, secret uploads (`shell.*`) |
+| Collection addresses     | Public request catchers (interactsh, Burp Collaborator, webhook.site) and Discord, Slack or Telegram webhooks with their secret in the address, in any file but documentation (`text.collection-endpoint`) |
 | JavaScript / TypeScript  | Dynamic `eval`, obfuscated API names, hidden encoded payloads, download-and-execute (`js.*`)   |
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
 | Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
@@ -209,8 +210,8 @@ code elsewhere in the package does not dilute it.
 
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
-listed below, without `--osv`; the malware table also includes the `eval`, path and
-AI-skill changes described at the end.
+listed below, without `--osv`; the malware table also includes the `eval`, path, AI-skill and
+collection-address changes described at the end.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -218,9 +219,9 @@ samples were decrypted and read in memory only, never written to disk or run.
 
 | Group                              | Samples | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` | Caught (`BLOCK` + `REVIEW`) |
 | ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
-| npm, written to be malicious       | 400     | 96      | 262      | 13           | 29            | 89.5%                       |
+| npm, written to be malicious       | 400     | 218     | 145      | 10           | 27            | 90.8%                       |
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
-| PyPI, written to be malicious      | 300     | 138     | 134      | 4            | 24            | 90.7%                       |
+| PyPI, written to be malicious      | 300     | 195     | 80       | 2            | 23            | 91.7%                       |
 | PyPI, hijacked versions of real libraries | 15 | 9     | 1        | 5            | 0             | 66.7%                       |
 | AI agent skills                    | 202     | 62      | 69       | 0            | 71            | 64.9%                       |
 
@@ -254,8 +255,8 @@ malware.
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.7%         | 87.3%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
-(30.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 24.0% of malicious
-npm packages are blocked against 5.5% of popular ones, and 46.0% of malicious PyPI packages against 15.0% of
+(30.7% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 54.5% of malicious
+npm packages are blocked against 5.5% of popular ones, and 65.0% of malicious PyPI packages against 15.0% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
 
@@ -356,6 +357,24 @@ fired on one malicious npm package that was already blocked; few samples ship pa
 packages two single-file pages bundle a library that compiles code with `new Function`, a review as in a `.js`
 file. On 353 vendor skills nothing fired.
 
+#### Addresses that collect what is sent to them
+
+Most malicious npm and PyPI packages in the sample that got only a review were probes: an install script or a
+module sends the host name, user name or working directory to a public request catcher, often as a DNS lookup
+of a name built from that data. Others post to a Discord, Slack or Telegram webhook whose secret is in the
+code. `text.collection-endpoint` (block) finds the interactsh servers (`oast.fun` and the like), Burp
+Collaborator (`oastify.com`), `webhook.site`, Pipedream request bins and similar services, and webhook or bot
+addresses with their secret. A package has no use for a catcher run by someone else, and a secret in published
+code means its author receives the data. Documentation for people is not read, since guides name these services
+to explain them; in a `SKILL.md` a name counts only as an address or next to a network command. Placeholders
+(Slack's `T00000000/B00000000/XXXX`, `{id}/{token}`) do not count, and the secret is masked in every excerpt of
+the report: the masking did not know these addresses before.
+
+On the malware sample, 171 packages moved from `REVIEW` to `BLOCK` and 8 more are caught: blocked npm packages
+went from 24.0% to 54.5%, PyPI from 46.0% to 65.0%. On legitimate packages it fired twice in 1,926 (the second and
+fourth samples, vendor skills and earlier blocks): a red-teaming template and a security scanner that name
+`webhook.site`, both already blocked for other reasons. The false-alarm table above does not change.
+
 What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 
 - `eval`, `exec`, `compile` or `new Function` on code the scan cannot trace to the program's own values, in
@@ -374,6 +393,8 @@ What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 - Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
   declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
   `setup.py`. Known malicious dependencies are found only with `--osv`, and only those already in OSV.
+- A collection address is found when it is written out. One built at run time from pieces is not, unless the
+  code rules decode it, and a server the attacker runs on their own domain is not recognized by name.
 - Scripts are read in JavaScript, Python, shell, notebooks, markdown code blocks, SVG images and HTML pages. Code
   in other languages (Ruby, PHP, Go, Perl) only goes through the text and shell rules. A page that only loads a
   script from a CDN is not a finding, even when the script is a malicious package served by the CDN.

@@ -43,6 +43,7 @@ export const RULE_ISSUES = {
   'shell.download-pipe-exec': ['T-E4', 'block', 'Downloads code and pipes it straight into an interpreter (curl | sh).'],
   'shell.encoded-command': ['T-E1', 'block', 'Decodes an encoded payload and executes it.'],
   'shell.download-and-execute': ['T-E5', 'block', 'Downloads a file and then makes it executable or runs it (staged loading).'],
+  'text.collection-endpoint': ['T-E5', 'block', 'Sends to a fixed outside address that collects whatever reaches it: a public request catcher (interactsh, Burp Collaborator and similar services) or a Discord, Slack or Telegram webhook or bot whose secret is in the address.'],
   'shell.reverse-shell': ['T-E5', 'block', 'Opens a reverse shell or connects a shell to the network.'],
   'shell.secret-exfiltration': ['T-E5', 'block', 'Uploads credential files (SSH keys, cloud or package tokens) over the network.'],
   'text.protected-archive': ['T-E4', 'block', 'Text tells the reader to open an archive with a password, which keeps antivirus scanners from looking inside; check what the archive holds and who it is from.'],
