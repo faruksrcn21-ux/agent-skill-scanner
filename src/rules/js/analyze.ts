@@ -1642,6 +1642,7 @@ class Analysis {
       if (found === 'built' ? !(lookup && a !== undefined && this.ownLocalName(a)) : found === 'value' && !lookup) sent = true;
     }
     if (sent && this.hostKinds.size >= HOST_KINDS_MIN) this.hit('js.host-info-exfil', n);
+    if (args.some((a) => this.holdsEnv(a))) this.hit('js.environment-exfil', n);
   }
 
   /** The machine's own name on the local network: os.hostname() + '.local', `${os.hostname()}.local`. */
@@ -1745,6 +1746,51 @@ class Analysis {
         return this.hostInfo(child(n, 'expression'), d + 1);
       default:
         return undefined;
+    }
+  }
+
+  /**
+   * T-E5: a value holding every environment variable or the text of a .env file, followed through names, objects,
+   * string building and calls that only encode it. Variables picked by a filter are a program's own configuration.
+   */
+  private holdsEnv(n: AstNode | undefined, d = 0): boolean {
+    if (n === undefined || d > 10) return false;
+    if (isProcessEnv(this.resolve(n))) return true;
+    const any = (nodes: readonly (AstNode | undefined)[]): boolean => nodes.some((x) => this.holdsEnv(x, d + 1));
+    switch (n.type) {
+      case 'Identifier':
+        return this.holdsEnv(this.scope.constInit(text(n, 'name') ?? ''), d + 1);
+      case 'ObjectExpression':
+        return any(children(n, 'properties').map((p) => (p?.type === 'SpreadElement' ? child(p, 'argument') : child(p, 'value'))));
+      case 'ArrayExpression':
+        return any(children(n, 'elements'));
+      case 'TemplateLiteral':
+        return any(children(n, 'expressions'));
+      case 'BinaryExpression':
+        return text(n, 'operator') === '+' && any([child(n, 'left'), child(n, 'right')]);
+      case 'AwaitExpression':
+        return this.holdsEnv(child(n, 'argument'), d + 1);
+      case 'ParenthesizedExpression':
+      case 'TSAsExpression':
+      case 'TSNonNullExpression':
+        return this.holdsEnv(child(n, 'expression'), d + 1);
+      case 'NewExpression':
+      case 'CallExpression': {
+        const callee = child(n, 'callee');
+        const args = children(n, 'arguments');
+        const ref = this.resolve(callee);
+        const name = ref?.kind === 'global' ? ref.name : (ref?.member ?? '');
+        if (/^(?:promises\.)?readFile(?:Sync)?$/.test(name)) {
+          const path = this.folder.value(args[0])?.v;
+          return typeof path === 'string' && /(?:^|[\\/])\.env(?:\.[\w-]{1,20})?$/.test(path);
+        }
+        if (/^(?:JSON\.stringify|Buffer\.from|btoa|encodeURIComponent|String|Object\.(?:assign|entries|fromEntries)|URLSearchParams|querystring\.stringify|stringify|gzipSync|deflateSync)$/.test(name)) return any(args);
+        // Buffer.from(x).toString("base64")
+        const method = callee?.type === 'MemberExpression' && callee['computed'] !== true ? text(child(callee, 'property'), 'name') : undefined;
+        return ref === undefined && method === 'toString' && this.holdsEnv(child(callee, 'object'), d + 1);
+      }
+      default:
+        return false;
     }
   }
 

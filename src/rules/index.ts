@@ -15,13 +15,14 @@ import { CodeAnalyzer, type CodeLanguage } from './code/index.ts';
 import { isRequirementsFile, packageDeps, requirementsDeps } from './deps.ts';
 import { isJsoncFile, stripJsonc } from './jsonc.ts';
 import { notebookParts } from './notebook.ts';
-import { type Hit, RuleSink } from './sink.ts';
+import { type Hit, RULE_ISSUES, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
 import { scanCollectors } from './text/collectors.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
 import { blankTemplates, fillTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
 import { scanShell } from './text/shell.ts';
+import { scanSystem } from './text/system.ts';
 import { scanUnicode } from './text/unicode.ts';
 
 export { RULE_ISSUES, type RuleIssue } from './sink.ts';
@@ -143,6 +144,7 @@ async function analyzeNotebook(ctx: Context, path: string, text: string): Promis
   sink.addHits(withoutLines(scanMarkdown(parts.text).hits), path);
   sink.addHits(withoutLines(scanShell(`${parts.shell}\n${parts.text}\n${parts.python}`)), path);
   sink.addHits(withoutLines(scanInstallers(parts.text)), path);
+  sink.addHits(withoutLines(scanSystem(`${parts.shell}\n${parts.text}\n${parts.python}`)), path);
   addEvidence(ctx, path, shellCapabilities(parts.shell), false);
   if (parts.python.trim() !== '') await analyzeCode(ctx, path, parts.python, 'python', false);
 }
@@ -176,6 +178,8 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // documentation they are a review: install guides show such commands to people.
   const docs = isDocumentation(path, kind);
   sink.addHits(scanShell(text), path, 0, docs ? 'docs' : undefined);
+  // T-E4, T-E5, T-E13: documentation names these addresses and commands to explain them, so there only what blocks is kept, as a review.
+  sink.addHits(docs ? scanSystem(text).filter((h) => RULE_ISSUES[h.issue][1] === 'block') : scanSystem(text), path, 0, docs ? 'docs' : undefined);
   // T-E4: programs fetched and run by hand. Prose only: code that opens a protected archive, as zip libraries do,
   // is behavior for the code rules, and JSON and source maps (read as text) hold code and readmes on one line.
   if (!isCode && !SOURCE_MAP.test(path)) sink.addHits(scanInstallers(text), path, 0, docs ? 'docs' : undefined);

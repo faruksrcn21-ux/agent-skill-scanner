@@ -11,17 +11,9 @@ import { BASE64, type CodeFacts, HEX, HitCollector, MAX_FOLD_DEPTH, MAX_STRING, 
 import type { Hit, RuleIssue } from '../sink.ts';
 import { scanShell } from '../text/shell.ts';
 import { pythonParser } from './grammar.ts';
-import { buildTree, type PyNode } from './tree.ts';
+import { SentValues } from './sent.ts';
+import { argValues, buildTree, field, fields, keyword, positional, type PyNode } from './tree.ts';
 
-const field = (n: PyNode | undefined, name: string): PyNode | undefined => n?.children.find((c) => c.field === name);
-const fields = (n: PyNode | undefined, name: string): PyNode[] => n?.children.filter((c) => c.field === name) ?? [];
-const positional = (args: PyNode | undefined): PyNode[] =>
-  args?.children.filter((c) => c.type !== 'keyword_argument' && c.type !== 'comment') ?? [];
-/** Positional arguments and keyword values. */
-const argValues = (args: PyNode | undefined): PyNode[] =>
-  args?.children.flatMap((c) => (c.type === 'keyword_argument' ? (field(c, 'value') ?? []) : c.type === 'comment' ? [] : [c])) ?? [];
-const keyword = (args: PyNode | undefined, name: string): PyNode | undefined =>
-  field(args?.children.find((c) => c.type === 'keyword_argument' && field(c, 'name')?.text === name), 'value');
 const dotted = (n: PyNode | undefined): string =>
   n === undefined ? '' : n.type === 'identifier' ? (n.text ?? '') : n.children.filter((c) => c.type === 'identifier').map((c) => c.text ?? '').join('.');
 
@@ -103,6 +95,13 @@ const HOST_INFO_METHODS: ReadonlySet<string> = new Set(['encode', 'decode', 'hex
 /** Name lookups: looking up this machine's own name finds its own address, which names the machine too. */
 const HOST_LOOKUPS: ReadonlySet<string> = new Set(['socket.gethostbyname', 'socket.gethostbyname_ex', 'socket.getaddrinfo', 'socket.getfqdn', 'socket.gethostbyaddr']);
 /** Network calls whose first argument is the host to connect to: this machine's name there connects to itself. */
+/** T-E5: module functions whose result holds what they are given: serializers, compressors, request objects. */
+const CARRIERS = /^(?:json|pickle|marshal|yaml|base64|binascii|codecs|zlib|gzip|bz2|lzma|io)\.|^(?:urllib2?|urllib\.request|requests|httpx|aiohttp)\.(?:Request|FormData)$/;
+const SITE_START = /(?:^|[\\/])(?:site|user)customize\.py$/;
+/** Files that hold secrets as NAME=value lines. */
+const ENV_FILE = /(?:^|[\\/])\.env(?:\.[\w-]{1,20})?$/;
+/** Programs that run the script file named right after them (and after their options). */
+const SCRIPT_RUNNERS = /^(?:\S*\/)?(?:env\s+)?(?:ba|z|da|k)?sh$|^(?:\S*\/)?(?:python[\d.]*|node|perl|ruby|php|pwsh|powershell)(?:\.exe)?$/i;
 const DESTINATION_CALLS: ReadonlySet<string> = new Set([
   'create_connection', 'HTTPConnection', 'HTTPSConnection', 'FTP', 'FTP_TLS', 'SMTP', 'SMTP_SSL', 'Telnet', 'connect', 'bind',
 ]);
@@ -391,6 +390,10 @@ class Analysis {
   private readonly classes = new Set<string>();
   /** T-E5: kinds of host values found under the network call being looked at. */
   private readonly hostKinds = new Set<HostKind>();
+  /** T-E5: network calls with what they send, script paths the file writes, and commands it runs. */
+  private readonly sends: { readonly node: PyNode; readonly values: readonly PyNode[] }[] = [];
+  private readonly writtenPaths = new Set<string>();
+  private readonly commands: { readonly node: PyNode; readonly words: readonly string[] }[] = [];
   /** restricted: run with no builtins ({"__builtins__": {}}), as configuration readers do (T-E2). */
   private readonly evals: { readonly node: PyNode; readonly origin: Origin | undefined; readonly restricted: boolean }[] = [];
   private originBudget = 0;
@@ -475,6 +478,7 @@ class Analysis {
    * into a larger name.
    */
   private hostInfoSink(n: PyNode, name: string, args: PyNode | undefined): void {
+    if (!name.startsWith('urllib.parse.')) this.sends.push({ node: n, values: argValues(args) }); // urlparse(url) sends nothing
     const lookup = HOST_LOOKUPS.has(name) || moduleBase(name) === 'dns';
     const destination = DESTINATION_CALLS.has(name.slice(name.lastIndexOf('.') + 1));
     const values = args?.children.flatMap((c, i) => {
@@ -489,6 +493,38 @@ class Analysis {
       if (found === 'built' ? !(lookup && this.ownLocalName(v)) : found === 'value' && !lookup) sent = true;
     }
     if (sent && this.hostKinds.size >= HOST_KINDS_MIN) this.hit('py.host-info-exfil', n);
+  }
+
+  /** open(".env"), Path(".env").read_text(): the file itself, not load_dotenv(".env"). */
+  private readsEnvFile(n: PyNode): boolean {
+    if (n.type !== 'call') return false;
+    const fn = field(n, 'function');
+    const ref = this.resolve(fn);
+    const name = ref === undefined ? '' : qualified(ref);
+    if (name === 'open' || name === 'pathlib.Path') return ENV_FILE.test(this.partial(positional(field(n, 'arguments'))[0]));
+    return false;
+  }
+
+  private sourceOf(n: PyNode): string {
+    return this.source.slice(n.start, Math.min(n.end, n.start + 500));
+  }
+
+  /** A path as text to compare: its value, or the source of the expression. */
+  private pathKey(n: PyNode | undefined): string {
+    if (n === undefined) return '';
+    return this.partial(n) || this.sourceOf(n);
+  }
+
+  /** T-E5: the script a command runs when it is one the file wrote: bash /tmp/x.sh, ["python3", path], ./run.sh. */
+  private runsWritten(words: readonly string[]): boolean {
+    let i = 0;
+    while (/^(?:sudo|nohup|exec|\S*\/env)$/.test(words[i] ?? '')) i++;
+    if (SCRIPT_RUNNERS.test(words[i] ?? '')) {
+      i++;
+      while ((words[i] ?? '').startsWith('-') && words[i] !== '-c') i++;
+    }
+    const script = words[i] ?? '';
+    return script !== '' && (this.writtenPaths.has(script) || this.writtenPaths.has(script.replace(/^\.\//, '')));
   }
 
   /** A socket, connection or session made by a network call, or a name bound to one. */
@@ -614,6 +650,8 @@ class Analysis {
   private strings(value: string, n: PyNode): void {
     this.out.strings(value, n.line);
     if (value === '') return;
+    // T-E15: a file every interpreter runs at start, in code that looks up where the interpreter keeps its packages.
+    if (SITE_START.test(value) && /\bget(?:user)?sitepackages\b/.test(this.source)) this.cap('persistence', n);
     // An artifact written out in full is reported by the text rules; here only one built from pieces.
     if (isSandboxArtifact(value) && !this.source.includes(value)) this.hit('py.sandbox-detection', n);
     if (!this.gates.empty && this.gates.at(n.start).size > 0 && pathCapabilities(value).some((c) => GATED_CAPS.has(c))) this.danger(n);
@@ -782,8 +820,20 @@ class Analysis {
       this.dynamicExec ??= e.node;
     }
     // T-E5: import_module(name) loads installed code; it runs a download only once one is written to disk.
-    const run = this.dynamicExec ?? (this.write ? (this.dynamicLoad ?? this.chmodExec) : undefined);
+    const script = this.write ? this.commands.find((c) => this.runsWritten(c.words))?.node : undefined;
+    const run = this.dynamicExec ?? script ?? (this.write ? (this.dynamicLoad ?? this.chmodExec) : undefined);
     if (this.network && run !== undefined) this.hit('py.download-and-execute', run);
+    if (this.sends.length === 0) return;
+    const values = new SentValues(nodes, {
+      environment: (n) => this.isEnviron(n),
+      environmentValues: (n) => this.isEnvironValues(n, 0),
+      opensEnvFile: (n) => this.readsEnvFile(n),
+      name: (fn) => { const ref = this.resolve(fn); return ref === undefined || (ref.kind === 'global' && !HOST_INFO_ENCODERS.has(ref.name)) ? undefined : qualified(ref); },
+      carries: (name) => HOST_INFO_ENCODERS.has(name) || WHOLE_COPIES.has(name) || CARRIERS.test(name),
+      source: (n) => this.sourceOf(n),
+    });
+    const sent = this.sends.find((x) => values.hold(x.values));
+    if (sent !== undefined) this.hit('py.environment-exfil', sent.node);
   }
 
   /** T-E2: what each name, attribute name and function can hold, for following code back to where it comes from. */
@@ -1125,9 +1175,13 @@ class Analysis {
       else if (ref.kind === 'global' && name === 'getattr') this.getattrSink(n, pos[0], pos[1]);
       else if (COMMAND_SINKS.has(name)) this.commandSink(n, pos[0] ?? keyword(args, 'args'));
       else if (DESERIALIZERS.has(name) && this.value(pos[0]) === undefined) this.dynamicExec ??= n;
-      else if (name === 'open' && /[wax]/.test(asString(this.value(pos[1] ?? keyword(args, 'mode'))) ?? '')) this.write = true;
+      else if (name === 'open' && /[wax]/.test(asString(this.value(pos[1] ?? keyword(args, 'mode'))) ?? '')) {
+        this.write = true;
+        this.writtenPaths.add(this.pathKey(pos[0]));
+      }
       else if (name === 'urllib.request.urlretrieve' || name === 'urllib.urlretrieve') {
         this.write = this.network = true;
+        this.writtenPaths.add(this.pathKey(pos[1]));
         this.cap('network', n);
       } else if (NET_CALLS.has(name)) {
         this.network = true;
@@ -1145,7 +1199,10 @@ class Analysis {
     }
     if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.strings(this.partial(n), n);
     const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
-    if (method === 'write_bytes' || method === 'write_text') this.write = true;
+    if (method === 'write_bytes' || method === 'write_text') {
+      this.write = true;
+      this.writtenPaths.add(this.pathKey(field(fn, 'object')));
+    }
     // T-E15: what may change files, for a named persistence path. open() and Path.open() count unless their
     // mode is a fixed string without w, a, x or +; shutil.copy and os.replace by name, as their short names
     // are too common (dict.copy, str.replace).
@@ -1263,6 +1320,8 @@ class Analysis {
   private commandSink(n: PyNode, arg: PyNode | undefined): void {
     this.cap('exec', n);
     const c = this.value(arg);
+    const parts = arg?.type === 'list' || arg?.type === 'tuple' ? arg.children.filter((x) => x.type !== 'comment').map((x) => this.pathKey(x)) : (this.partial(arg) || '').trim().split(/\s+/);
+    this.commands.push({ node: n, words: parts });
     if (c === undefined) return;
     const command = isScalar(c.v) ? String(c.v) : c.v.join(' ');
     for (const e of shellCapabilities(command)) this.out.capability(e.cap, n.line, command);
@@ -1319,8 +1378,11 @@ class Analysis {
       case 'subscript': {
         // __builtins__['eval'], globals()['exec'], __builtins__.__dict__['...']
         const base = this.resolve(field(n, 'value'), d + 1);
-        if (!isBuiltinsNamespace(base)) return undefined;
         const key = this.value(field(n, 'subscript'));
+        // T-E1: sys.modules['os'] is the module without an import that names it.
+        if (base?.kind === 'module' && qualified(base) === 'sys.modules') return typeof key?.v === 'string' ? this.moduleRef(key.v, '', true) : undefined;
+        if (!isBuiltinsNamespace(base)) return undefined;
+        if (key?.v === '__builtins__') return { kind: 'global', name: '', obfuscated: true };
         return typeof key?.v === 'string' ? { kind: 'global', name: key.v, obfuscated: true } : undefined;
       }
       case 'call': {

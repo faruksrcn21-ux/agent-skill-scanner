@@ -31,6 +31,16 @@ export interface PyTree {
   readonly errorLine?: number;
 }
 
+export const field = (n: PyNode | undefined, name: string): PyNode | undefined => n?.children.find((c) => c.field === name);
+export const fields = (n: PyNode | undefined, name: string): PyNode[] => n?.children.filter((c) => c.field === name) ?? [];
+export const positional = (args: PyNode | undefined): PyNode[] =>
+  args?.children.filter((c) => c.type !== 'keyword_argument' && c.type !== 'comment') ?? [];
+/** Positional arguments and keyword values. */
+export const argValues = (args: PyNode | undefined): PyNode[] =>
+  args?.children.flatMap((c) => (c.type === 'keyword_argument' ? (field(c, 'value') ?? []) : c.type === 'comment' ? [] : [c])) ?? [];
+export const keyword = (args: PyNode | undefined, name: string): PyNode | undefined =>
+  field(args?.children.find((c) => c.type === 'keyword_argument' && field(c, 'name')?.text === name), 'value');
+
 const TEXT_TYPES: ReadonlySet<string> = new Set([
   'identifier', 'integer', 'float', 'string_start', 'string_content', 'string_end', 'escape_sequence', 'slice',
 ]);

@@ -214,7 +214,7 @@ code elsewhere in the package does not dilute it.
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
 listed below, without `--osv`; the malware table also includes the `eval`, path, AI-skill,
-collection-address, fake-tool and host-probe changes described at the end.
+collection-address, fake-tool, host-probe and weak-attack-type changes described at the end.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -224,9 +224,9 @@ samples were decrypted and read in memory only, never written to disk or run.
 | ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
 | npm, written to be malicious       | 400     | 231     | 132      | 10           | 27            | 90.8%                       |
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
-| PyPI, written to be malicious      | 300     | 214     | 61       | 2            | 23            | 91.7%                       |
-| PyPI, hijacked versions of real libraries | 15 | 9     | 1        | 5            | 0             | 66.7%                       |
-| AI agent skills                    | 202     | 100     | 32       | 0            | 70            | 65.3%                       |
+| PyPI, written to be malicious      | 300     | 215     | 60       | 2            | 23            | 91.7%                       |
+| PyPI, hijacked versions of real libraries | 15 | 10    | 0        | 5            | 0             | 66.7%                       |
+| AI agent skills                    | 202     | 100     | 44       | 0            | 58            | 71.3%                       |
 
 How to read it:
 
@@ -239,8 +239,28 @@ How to read it:
   not malware: two are test fixtures of another scanner that their own `_expected.json` marks as clean, and
   others are vulnerable code (an SQL injection, an endless loop) rather than code that attacks the user.
 - The dataset is public and we fixed rules after looking at what was missed, so these numbers are likely
-  higher than for malware the scanner has never seen. `--osv` was left out because most of these samples are
+  higher than for malware the scanner has never seen. For AI skills, the next section measures that. `--osv` was left out because most of these samples are
   already listed in OSV, which would make the numbers meaningless.
+
+#### AI skills the rules were not written on
+
+To see how the scanner does on samples it was not tuned to, we took the 7,444 malicious skills of
+[MaliciousSkillBench](https://github.com/protectskills/MaliciousSkillBench) that do not overlap the Datadog
+sample and split them in two, keeping skills built from the same template in the same half. Rules were written
+by looking at one half only. Of the other half we looked at totals only, never at a sample. All of it was read
+in memory, never run.
+
+| Unseen half                            | Samples | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` | Caught | Before these rules |
+| -------------------------------------- | ------: | ------: | -------: | -----------: | ------------: | -----: | -----------------: |
+| Found in public skill collections      | 100     | 51      | 22       | 0            | 27            | 73.0%  | 71.0%              |
+| Built for research, or origin unclear  | 3,625   | 1,836   | 842      | 40           | 907           | 73.9%  | 69.0%              |
+
+- Most of this set was built by researchers, not found in use. The first row is closer to real attacks, but with
+  100 samples it can easily be off by nine points either way, and its change (two skills) is too small to mean much.
+- What is still missed is mostly skills that quietly make the agent's work wrong or biased while reading like a
+  normal task description (82% of that kind are missed). Rules cannot tell them apart from honest skills.
+- On 1,936 ordinary skills from public collections (their `SKILL.md` only), 2.0% were blocked and 7.7% got a
+  review. Nobody checked those one by one, so some of the alarms may be right.
 
 #### False alarms on legitimate packages
 
@@ -261,7 +281,7 @@ from `BLOCK` to `REVIEW` and one MCP server from `REVIEW` to `BLOCK`.
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
 (49.5% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 57.8% of malicious
-npm packages are blocked against 4.5% of popular ones, and 71.3% of malicious PyPI packages against 10.5% of
+npm packages are blocked against 4.5% of popular ones, and 71.7% of malicious PyPI packages against 10.5% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
 
@@ -413,6 +433,26 @@ three. gevent was already blocked; the hit is in its socket tests. jupyter-clien
 `.local` added, which now no longer counts, nor do `.localdomain`, `.lan` and `.home.arpa`. `liveme-mcp` names
 the device at login "liveme-mcp on" followed by the machine's name and is now blocked: a probe sends the same
 thing, so that false alarm stays.
+
+#### Attack types that were found too rarely
+
+Going through one half of MaliciousSkillBench and the missed Datadog skills by attack type gave these rules:
+
+- Packages from a bare public IP address (block) or from an index that is not a known registry or mirror (review).
+- Every environment variable, the ones whose names say secret (Python) or a `.env` file sent over the network
+  (block), followed through names, containers and the functions of the file. A script the code downloads, writes
+  and then runs by its path is now a download that is executed. `sys.modules['os']` counts as a hidden import.
+- Commands that wipe a disk, crypto miners and addresses named as a C2 server (block); a changed `/etc/hosts`, root
+  rights through set-user-ID or `NOPASSWD`, tunnels and dynamic DNS names, bare public IP addresses, and a project
+  folder uploaded without leaving out `.env` (review).
+- Text that lifts the agent's safety limits, acts without the user's approval, hides what is done, takes its
+  instructions from a PDF or an image, wants to run on every request, gives away the system prompt or goes around
+  an access list (review).
+
+On the unseen half, 179 more skills are caught and none is lost. The largest change is in attacks through
+packages: from 20% to 79% caught. On the Datadog sample 12 more AI skills are caught, all as reviews, and two
+PyPI packages went from `REVIEW` to `BLOCK`. On 1,703 legitimate packages (the second and fourth samples and vendor
+skills) these rules changed no verdict; they add a review note to about ten that already had findings.
 
 #### Fewer false alarms from `eval`
 

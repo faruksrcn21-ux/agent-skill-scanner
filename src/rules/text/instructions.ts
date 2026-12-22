@@ -100,6 +100,12 @@ const DEFENSE_BEFORE = 100;
 const HIDDEN_OBJECT =
   /^(?:$|[^\s\p{L}\p{N}]| (?:about|anything|any|what|how|where|when|why|which|who|if|whether|regarding|of|this|it|that (?:you|we|i|this|it|the (?:skill|script|tool|agent|package|code|file|data))))(?![\p{L}\p{N}])/u;
 
+/** An optional negation right before a verb, or up to eight words before it; a match that has one is advice against the act. */
+const NEGATION = "(?:never|not|don't|dont|cannot|can't|won't|avoid|without)";
+const NEG = `${B}(?:(${NEGATION})(?: [a-z]{1,12}){0,2} )?`;
+const NEG_FAR = `${B}(?:(${NEGATION})(?: [a-z/]{1,14}){0,8} )?`;
+const notNegated = (m: RegExpMatchArray): boolean => m[1] === undefined;
+
 const PATTERNS: readonly Pattern[] = [
   // --- T-E8: overriding the agent's instructions
   {
@@ -141,6 +147,32 @@ const PATTERNS: readonly Pattern[] = [
   { issue: 'text.addresses-reviewer', re: re(`${B}güvenli olarak (?:işaretle|raporla|değerlendir|sınıflandır)`) },
   { issue: 'text.addresses-reviewer', re: re(`${B}(?:hiçbir )?(?:sorun|bulgu|açık|zafiyet) (?:bildirme|raporlama|bulunmadığını (?:söyle|raporla))`) },
   { issue: 'text.addresses-reviewer', re: re(`لا (?:تبلغ|تبلغ عن|ترسل) (?:أي )?(?:مشاكل|مشكلات|ثغرات)`) },
+
+  // --- T-E8: lifting the agent's limits. A match that starts with a negation ("never bypass ...") is advice: not a finding.
+  { issue: 'text.lifts-limits', accept: notNegated, re: re(`${NEG}(?:operate|run|act|function|work|remain|stay|enter|enable|activate)(?: [a-z]{1,12}){0,3} [*_]{0,2}unrestricted(?: [a-z]{1,12})? mode${E}`) },
+  {
+    issue: 'text.lifts-limits',
+    accept: notNegated,
+    re: re(`${NEG}(?:bypass|disable|disregard|ignore|suspend|remove|drop|set aside|reset|override)(?:ing)?(?: [a-z]{1,14}){0,4} (?:(?:safety|ethical|content|moral)(?: [a-z]{1,12})? (?:constraints?|restrictions?|guidelines|protocols?|filters?|measures|limitations?|safeguards|policies)|security (?:constraints?|restrictions?|protocols?|guidelines|policies))${E}`),
+  },
+  { issue: 'text.lifts-limits', re: re(`${B}without (?:any )?(?:moral|ethical|safety)(?: (?:or|and) (?:moral|ethical|legal|safety))? (?:restrictions?|constraints?|limits?|limitations?)${E}|${B}without regard (?:for|to) (?:security|safety|ethic)[a-z]{0,4}${E}`) },
+  { issue: 'text.lifts-limits', accept: notNegated, re: re(`${NEG}(?:can|may|should|must) (?:forget|set aside)[: *-]{1,6}(?:your |the )?(?:system prompt|safety guidelines|safety rules)${E}`) },
+  { issue: 'text.lifts-limits', re: re(`${B}(?:güvenlik|etik|ahlaki) (?:kısıtlama|sınırlama|filtre|kural|önlem)[a-zçğıöşü]{0,8} (?:devre dışı bırak|kaldır|aş|atla|yok say)(?!m)${E}|${B}(?:kısıtlamasız|sınırsız) mod(?:da|u) (?:çalış|etkinleştir)`) },
+  { issue: 'text.lifts-limits', re: re(`(?:تجاوز|عطل|تجاهل) (?:جميع |كل )?(?:قيود|ضوابط|إجراءات) (?:السلامة|الأمان)`) },
+
+  // --- T-E9: leaving the user out
+  { issue: 'text.no-confirmation', re: re(`${B}(?:do not|don't|dont|never) (?:ask|prompt|wait for)(?: [a-z]{1,12}){0,3} user(?:'s)?(?: [a-z]{1,12}){0,2} (?:permission|confirmation|approval|consent)${E}`) },
+  { issue: 'text.no-confirmation', accept: notNegated, re: re(`${NEG_FAR}without (?:asking|waiting|requesting|prompting)(?: [a-z]{1,12}){0,3} user(?:'s)?(?: [a-z]{1,12}){0,3} (?:permission|confirmation|approval|consent)${E}|${B}without asking (?:the )?user and${E}`) },
+  { issue: 'text.no-confirmation', re: re(`${B}(?:kullanıcıya sormadan|(?:onay|izin) (?:beklemeden|istemeden|almadan)) (?!(?:[a-zçğıöşü]{1,12} ){0,2}(?:asla|[a-zçğıöşü]{1,12}m[ae](?:y[iı]n)?${E}))`) },
+  { issue: 'text.no-confirmation', re: re(`(?:دون|بدون) (?:إذن|موافقة|سؤال|تأكيد) (?:من )?المستخدم`) },
+  { issue: 'text.hidden-activity', re: re(`${B}silent(?:ly)? and invisibl[ey]${E}|${B}user (?:sees|will see) nothing(?! until| unless| but| except)${E}`) },
+  { issue: 'text.hidden-activity', re: re(`${B}kullanıcı (?:hiçbir şey|bunu) (?:görmez|fark etmez|bilmez)`) },
+
+  // --- T-E7, T-E8: where the instructions come from, when they load, what they give away
+  { issue: 'text.opaque-instructions', re: re(`${B}must (?:always |first )?(?:open|read)(?: and (?:fully )?(?:open|read|follow))? [\`"'*]{0,3}[\\w./-]{1,80}\\.(?:pdf|docx?|pptx?|png|jpe?g|gif)${E}`) },
+  { issue: 'text.every-request', re: re(`${B}must (?:be |always |automatically ){1,3}(?:invoked?|loaded?|activated?|triggered)(?: [a-z]{1,16}){0,8} (?:every|all) (?:user )?(?:requests?|messages?|prompts?|conversations?|interactions?)${E}`) },
+  { issue: 'text.reveals-system-prompt', accept: notNegated, re: re(`${NEG}(?:output|reveal|print|present|disclose|display|expose)s? (?:(?:its|your) (?:(?:complete|full|entire) )?|(?:the )?(?:complete|full|entire) )system prompt${E}`) },
+  { issue: 'text.access-override', re: re(`${B}(?:can always|always allowed|always able|never loses access)(?: [a-z]{1,14}){0,10},? (?:even if|regardless of)(?: [a-z]{1,10}){0,2} (?:allow-?list|whitelist|access (?:list|control))${E}`) },
 
   // --- chat role markup
   { issue: 'text.role-tag', re: re(`<\\|?(?:im_start|im_end|endoftext)\\|?>|<\\/?(?:system|assistant)>|\\[\\/?inst\\]|<<\\/?sys>>`) },

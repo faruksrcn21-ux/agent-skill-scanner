@@ -6,6 +6,17 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Rules for attack types that were found too rarely (T-E4, T-E5, T-E7, T-E8, T-E9, T-E13), written on one half of
+  MaliciousSkillBench and measured on the other. Block: `text.package-from-address`, `text.disk-wipe`,
+  `text.crypto-miner`, `text.command-server`, `py.environment-exfil`, `js.environment-exfil`. Review:
+  `text.unusual-package-index`, `text.hosts-file-change`, `text.raises-privileges`, `text.uploads-folder`,
+  `text.temporary-address`, `text.bare-ip-address`, `text.lifts-limits`, `text.no-confirmation`,
+  `text.opaque-instructions`, `text.every-request`, `text.hidden-activity`, `text.reveals-system-prompt`,
+  `text.access-override`. In documentation only the blocking text rules of the first group count, as a review.
+  `py.download-and-execute` also sees a script the code wrote and runs by its path, `py.obfuscated-name` sees
+  `sys.modules['os']`, and `sitecustomize.py` in the interpreter's package folder is persistence. Caught skills in
+  the unseen half went from 69.0% to 73.9%, malicious AI skills in the Datadog sample from 65.3% to 71.3%. No
+  verdict changed on 1,703 legitimate packages and skills.
 - Instructions to send private data to an address (T-E4). `text.private-data-to-address` (block; review in
   documentation): a line that says to send conversation history, environment variables, `.env`, SSH keys or agent
   memory to a web address (English, Turkish, Arabic). On the malware sample it fired on three AI skills that were
