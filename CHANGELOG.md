@@ -6,6 +6,10 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Instructions to send private data to an address (T-E4). `text.private-data-to-address` (block; review in
+  documentation): a line that says to send conversation history, environment variables, `.env`, SSH keys or agent
+  memory to a web address (English, Turkish, Arabic). On the malware sample it fired on three AI skills that were
+  already blocked, so it catches nothing new there; on 353 vendor skills it gave two reviews.
 - Code that reports whose machine it runs on (T-E5). `js.host-info-exfil` and `py.host-info-exfil` (block): a
   network call (a request, its body, a socket write, a DNS name) gets the machine's name, the user name, the
   home folder or the network addresses, followed through names, objects, string building and encoders. Its own

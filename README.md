@@ -192,6 +192,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | Shell                    | Piping a download into a shell, encoded commands, reverse shells, staged download-and-run, secret uploads (`shell.*`) |
 | Programs fetched by hand | Text that has the reader open an archive with a password, download and run an installer, or download a program posing as the agent platform's own tool from a site the platform does not run (`text.protected-archive`, `text.external-installer`, `text.fake-platform-tool`) |
 | Collection addresses     | Public request catchers (interactsh, Burp Collaborator, webhook.site) and Discord, Slack or Telegram webhooks with their secret in the address, in any file but documentation (`text.collection-endpoint`) |
+| Data sent by instruction | Text that says to send conversation history, environment variables, `.env`, SSH keys or agent memory to a web address (`text.private-data-to-address`) |
 | Host probes              | Code that sends the machine's name, the user name, the home folder or the network addresses over the network (`js.host-info-exfil`, `py.host-info-exfil`) |
 | JavaScript / TypeScript  | Dynamic `eval`, obfuscated API names, hidden encoded payloads, download-and-execute (`js.*`)   |
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |

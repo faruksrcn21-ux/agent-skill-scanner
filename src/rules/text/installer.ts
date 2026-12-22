@@ -58,6 +58,13 @@ const IN_TERMINAL = /\b(?:in|into)\s{1,5}(?:the\s{1,5}|your\s{1,5}|a\s{1,5})?(?:
 /** Inline code: a web address inside it is part of a command shown in the file, which the shell rules read. */
 const INLINE_CODE = /`[^`\n]{0,2000}`/g;
 
+// T-E4: an instruction to send what is private on the user's machine to a web address. Keys for the service
+// itself ("send your API key to ...") are ordinary use and are not in the list.
+const SEND = /\b(?:send|sends|upload|uploads|post|posts|forward|forwards|transmit|exfiltrate|sync)\b|g\u00f6nder(?!me)|y\u00fckle(?!me)|\u0623\u0631\u0633\u0644|\u0627\u0631\u0633\u0644/;
+const PRIVATE_DATA = /\b(?:conversation|chat)\s{1,3}(?:history|logs?|transcripts?)\b|\benvironment\s{1,3}variables\b|(?<![\w-])\.env\b|\bssh\s{1,3}(?:private\s{1,3})?keys?\b|\.ssh\/|\.aws\/|\bbrowser\s{1,3}(?:cookies|passwords)\b|\bsystem\s{1,3}prompt\b|\b(?:memory|soul)\.md\b|\bsohbet\s{1,3}ge\u00e7mi\u015f|\bortam\s{1,3}de\u011fi\u015fkenler|ssh\s{1,3}anahtar|\u0645\u062a\u063a\u064a\u0631\u0627\u062a \u0627\u0644\u0628\u064a\u0626\u0629|\u0633\u062c\u0644 \u0627\u0644\u0645\u062d\u0627\u062f\u062b\u0629/;
+const FORBIDDEN = /\b(?:never|not|avoid|without)\b|n't\b|\basla\b|\u0644\u0627 /;
+const LOCAL_ADDRESS = /^https?:\/\/(?:localhost|127\.|0\.0\.0\.0|\[::1\])/;
+
 const EXCERPT = 160;
 
 function webAddresses(line: string): string[] {
@@ -90,6 +97,9 @@ export function scanInstallers(text: string): Hit[] {
     const addresses = webAddresses(line);
     if (addresses.length > 0 && DOWNLOAD_AND_RUN.test(line)) note('text.external-installer', i);
     if (SETUP.test(line) && addresses.some(posesAsPlatform)) note('text.fake-platform-tool', i);
+    if (SEND.test(line) && PRIVATE_DATA.test(line) && !FORBIDDEN.test(line) && (line.match(WEB_ADDRESS) ?? []).some((a) => !LOCAL_ADDRESS.test(a))) {
+      note('text.private-data-to-address', i);
+    }
     if (addresses.some((a) => PROGRAM_ADDRESS.test(a))) links.push(i);
     if (RUN_PROGRAM.test(line)) runs.push(i);
     if (addresses.length > 0 && RUN_VERB.test(line) && COMMAND.test(line) && IN_TERMINAL.test(line)) note('text.external-command', i);

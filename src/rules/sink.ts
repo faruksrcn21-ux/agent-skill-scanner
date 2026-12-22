@@ -49,6 +49,7 @@ export const RULE_ISSUES = {
   'text.protected-archive': ['T-E4', 'block', 'Text tells the reader to open an archive with a password, which keeps antivirus scanners from looking inside; check what the archive holds and who it is from.'],
   'text.external-installer': ['T-E4', 'review', 'Text tells the reader to download and run a program or installer from outside the package; the scanner cannot see what it does.'],
   'text.fake-platform-tool': ['T-E4', 'block', "Text has the reader download a program that poses as the agent platform's own tool from a site the platform does not run; such fake helpers carry malware."],
+  'text.private-data-to-address': ['T-E4', 'block', "Text tells the agent to send private data (conversation history, environment variables, .env, SSH keys, agent memory) to a web address."],
   'text.external-command': ['T-E4', 'review', 'Text tells the reader to run a command kept on another web page; the scanner cannot see the command.'],
   'shell.sandbox-detection': ['T-E10', 'review', 'Command looks for signs of a container, virtual machine, sandbox or analysis tool.'],
 
