@@ -6,6 +6,13 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Code that reports whose machine it runs on (T-E5). `js.host-info-exfil` and `py.host-info-exfil` (block): a
+  network call (a request, its body, a socket write, a DNS name) gets the machine's name, the user name, the
+  home folder or the network addresses, followed through names, objects, string building and encoders. Its own
+  name as the host to connect to, as the host of an address or in a lookup of its own address does not count.
+  Blocked malicious npm packages went from 54.5% to 57.8%, PyPI from 65.0% to 71.3%. On 1,926
+  legitimate packages it fired on three, one of them new: `liveme-mcp` names the device at login with the
+  machine's name.
 - Programs that pose as the agent platform's own tool (T-E4). `text.fake-platform-tool` (block; review in
   documentation): a line about downloading, installing or needing a program whose address names the platform
   (OpenClaw, Clawd, ClawHub, Moltbot) in the host or in the path of a program file, when the address is not the
@@ -181,6 +188,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   hijacked PyPI library blocked only for the `import_module(name)` shape the real library also has.
 
 ### Fixed
+
+- Fewer false alarms from `eval` (T-E2). `compile(..., flags=ast.PyCF_ONLY_AST)` builds a syntax tree and is no
+  finding; `eval(repr(x))` and `eval` with no builtins (`{"__builtins__": {}}`) of code from a file or another
+  module are a review, unless the code is fetched or goes through a decoder, a deserializer or `chr()`; the
+  unbundled ajv validator compiling its own code is a review like the bundled copy. No verdict changed on 957
+  malware samples. Five of 121 legitimate packages that `eval` blocked are now a review.
 
 - `shell.reverse-shell` no longer fires on port checks (T-E5): a `/dev/tcp` or `/dev/udp` connection to this
   machine (`127.x.x.x`, `localhost`), a subshell that only opens a connection and closes it

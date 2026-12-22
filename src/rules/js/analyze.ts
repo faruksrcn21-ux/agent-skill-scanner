@@ -166,6 +166,31 @@ const GLOBAL_EXEC: ReadonlySet<string> = new Set(['Bun.spawn', 'Bun.spawnSync', 
 const ENV_SINKS: ReadonlySet<string> = new Set([
   'JSON.stringify', 'Object.entries', 'Object.values', 'URLSearchParams', 'String', 'Buffer.from', 'console.log', 'console.error',
 ]);
+/**
+ * T-E5: values that name this machine or its user: what a probe sends home to learn whose machine runs it.
+ * Members of os, and environment variables.
+ */
+const HOST_INFO_OS: ReadonlyMap<string, HostKind> = new Map([['hostname', 'host'], ['userInfo', 'user'], ['homedir', 'home'], ['networkInterfaces', 'net']]);
+const HOST_INFO_ENV: ReadonlyMap<string, HostKind> = new Map([
+  ['USER', 'user'], ['USERNAME', 'user'], ['LOGNAME', 'user'], ['USERDOMAIN', 'user'], ['HOSTNAME', 'host'], ['COMPUTERNAME', 'host'],
+  ['HOME', 'home'], ['USERPROFILE', 'home'],
+]);
+/** Kinds of such values; a probe sends more than one, a login names the device by one (T-E5). */
+type HostKind = 'host' | 'user' | 'home' | 'net';
+const HOST_KINDS_MIN = 1;
+/** Calls that only encode the value they get, and methods that keep it in their result. */
+const HOST_INFO_ENCODERS: ReadonlySet<string> = new Set(['JSON.stringify', 'String', 'encodeURIComponent', 'encodeURI', 'escape', 'btoa', 'Buffer.from', 'URLSearchParams']);
+const HOST_INFO_METHODS: ReadonlySet<string> = new Set(['toString', 'join', 'concat', 'replace', 'replaceAll', 'toLowerCase', 'toUpperCase', 'trim', 'slice', 'substring']);
+/** A validator's own names file, by relative path (T-E2). */
+const NAMES_MODULE = /^\.{1,2}\/(?:[\w.-]{1,64}\/){0,4}names(?:\.[cm]?js)?$/;
+/** Suffixes of the machine's own name on the local network (T-E5). */
+const LOCAL_SUFFIX = /^\.(?:local|localdomain|lan|home\.arpa)\.?$/;
+/** The end of a string that an address's host follows. */
+const ADDRESS_START = /:\/\/$/;
+/** Options that name the host to connect to: this machine's name there connects to itself. */
+const HOST_OPTIONS: ReadonlySet<string> = new Set(['host', 'hostname', 'localAddress', 'servername']);
+/** Methods of a request, socket or connection that send what they get. */
+const SEND_METHODS: ReadonlySet<string> = new Set(['write', 'end', 'send']);
 /** Methods a filter of environment entries may call: methods of strings and regexes, none with a side effect (T-E15). */
 const PURE_METHODS: ReadonlySet<string> = new Set([
   'has', 'startsWith', 'endsWith', 'includes', 'indexOf', 'toUpperCase', 'toLowerCase', 'trim', 'slice', 'test', 'localeCompare',
@@ -765,6 +790,8 @@ class Analysis {
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
   private readonly chmods: { readonly node: AstNode; readonly target: string }[] = [];
   private readonly madeDirs = new Set<string>();
+  /** T-E5: kinds of host values found under the network call being looked at. */
+  private readonly hostKinds = new Set<HostKind>();
   /** T-E2: the names a bundled schema validator defines for the code it compiles ("self", "scope"). */
   private readonly codegenNames = new Set<string>();
   /** T-E15: Object.entries(x) calls iterated by a for-of loop, and the loops. */
@@ -1092,6 +1119,12 @@ class Analysis {
       if (!this.isEnvCopy(n) && args.some((a) => this.isWholeEnv(a)) && ((ref.kind === 'global' && ENV_SINKS.has(ref.name)) || isNetworkCall(ref))) {
         this.cap('secrets', n);
       }
+      if (isNetworkCall(ref)) this.hostInfoSink(n, ref, args);
+    }
+    // T-E5: data written to a request or socket made by a network call: req.write(data), socket.send(data).
+    if ((callee?.type === 'MemberExpression' || callee?.type === 'OptionalMemberExpression') && SEND_METHODS.has(propertyName(callee, (p) => this.folder.value(p))?.name ?? '')) {
+      const made = this.networkMaker(child(callee, 'object'));
+      if (made !== undefined) this.hostInfoSink(n, made, args);
     }
 
     // T-E2: a computed call on the global object or a sensitive module whose name cannot be resolved.
@@ -1187,10 +1220,23 @@ class Analysis {
    * code built at run time, and anyone can copy the shape.
    */
   private isValidatorCodegen(args: readonly (AstNode | undefined)[]): boolean {
-    if (args.length !== 3 || args[2]?.type !== 'Identifier' || !this.codegenNames.has('self') || !this.codegenNames.has('scope')) return false;
-    const self = this.templateMember(args[0]);
-    const scope = this.templateMember(args[1]);
-    return self?.name === 'self' && scope?.name === 'scope' && self.object === scope.object;
+    // (self, scope, body) for a validator; (scope, body) for its JTD parser and serializer.
+    const want = args.length === 3 ? ['self', 'scope'] : args.length === 2 ? ['scope'] : [];
+    if (want.length === 0 || args.at(-1)?.type !== 'Identifier') return false;
+    const members = want.map((_, i) => this.templateMember(args[i]));
+    if (!members.every((m, i) => m !== undefined && m.name === want[i] && m.object === members[0]?.object)) return false;
+    return (this.codegenNames.has('self') && this.codegenNames.has('scope')) || this.namesModule(args[0]);
+  }
+
+  /**
+   * T-E2: the names object of an unbundled validator, imported from its own names file: names_1.default.self with
+   * names_1 = require("./names"), or N.self with import N from "./names".
+   */
+  private namesModule(arg: AstNode | undefined): boolean {
+    let object = child(children(arg, 'expressions')[0], 'object');
+    if (object?.type === 'MemberExpression' && object['computed'] !== true && text(child(object, 'property'), 'name') === 'default') object = child(object, 'object');
+    const ref = this.resolve(object);
+    return ref?.kind === 'module' && (ref.member === '' || ref.member === 'default') && NAMES_MODULE.test(ref.module);
   }
 
   /**
@@ -1581,6 +1627,125 @@ class Analysis {
     if (out.length > PARTIAL_MAX) out = out.slice(0, PARTIAL_MAX);
     this.partials.set(n, out);
     return out;
+  }
+
+  /**
+   * T-E5: a network call that sends a value naming this machine or its user. A name lookup (dns.lookup) of the
+   * machine's own name finds its own address: it counts only when the value is built into a larger name.
+   */
+  private hostInfoSink(n: AstNode, ref: Ref, args: readonly (AstNode | undefined)[]): void {
+    const lookup = ref.kind === 'module' && moduleBase(ref.module) === 'dns';
+    this.hostKinds.clear();
+    let sent = false;
+    for (const a of args) {
+      const found = this.hostInfo(a);
+      if (found === 'built' ? !(lookup && a !== undefined && this.ownLocalName(a)) : found === 'value' && !lookup) sent = true;
+    }
+    if (sent && this.hostKinds.size >= HOST_KINDS_MIN) this.hit('js.host-info-exfil', n);
+  }
+
+  /** The machine's own name on the local network: os.hostname() + '.local', `${os.hostname()}.local`. */
+  private ownLocalName(n: AstNode): boolean {
+    if (n.type === 'BinaryExpression' && text(n, 'operator') === '+') {
+      const suffix = this.folder.value(child(n, 'right'))?.v;
+      return typeof suffix === 'string' && LOCAL_SUFFIX.test(suffix) && this.hostInfo(child(n, 'left')) === 'value';
+    }
+    if (n.type !== 'TemplateLiteral') return false;
+    const quasis = children(n, 'quasis').map((q) => String((q?.['value'] as { cooked?: unknown } | undefined)?.cooked ?? ''));
+    const expressions = children(n, 'expressions');
+    return expressions.length === 1 && quasis[0] === '' && LOCAL_SUFFIX.test(quasis[1] ?? '') && this.hostInfo(expressions[0]) === 'value';
+  }
+
+  /** The network call that made an object (an https request, a socket), or a name bound to one. */
+  private networkMaker(n: AstNode | undefined, d = 0): Ref | undefined {
+    if (n === undefined || d > 3) return undefined;
+    if (n.type === 'Identifier') return this.networkMaker(this.scope.constInit(text(n, 'name') ?? ''), d + 1);
+    if (n.type === 'AwaitExpression' || n.type === 'ParenthesizedExpression') return this.networkMaker(child(n, n.type === 'AwaitExpression' ? 'argument' : 'expression'), d + 1);
+    if (n.type !== 'CallExpression' && n.type !== 'NewExpression') return undefined;
+    const ref = this.resolve(child(n, 'callee'));
+    return ref !== undefined && isNetworkCall(ref) ? ref : undefined;
+  }
+
+  /**
+   * T-E5: a value naming this machine or its user (HOST_INFO_OS, HOST_INFO_ENV), followed through names, objects,
+   * arrays, string building and calls that only encode it. Not into a host option (`{ host: os.hostname() }`
+   * connects to this machine) or into other calls (a file read under the home folder sends the file, not the
+   * folder). 'value' is the value itself, 'built' a string or object that holds it.
+   */
+  private hostInfo(n: AstNode | undefined, d = 0): 'value' | 'built' | undefined {
+    if (n === undefined || d > 10) return undefined;
+    // Every part is looked at, so that hostKinds gets each kind sent.
+    const any = (nodes: readonly (AstNode | undefined)[], as?: 'built'): 'value' | 'built' | undefined => {
+      let out: 'value' | 'built' | undefined;
+      for (const x of nodes) out = this.hostInfo(x, d + 1) ?? out;
+      return out === undefined ? undefined : (as ?? out);
+    };
+    const kind = (k: HostKind | undefined): 'value' | undefined => {
+      if (k === undefined) return undefined;
+      this.hostKinds.add(k);
+      return 'value';
+    };
+    switch (n.type) {
+      case 'Identifier':
+        return this.hostInfo(this.scope.constInit(text(n, 'name') ?? ''), d + 1);
+      case 'MemberExpression':
+      case 'OptionalMemberExpression': {
+        const ref = this.resolve(n);
+        if (ref?.kind === 'global' && ref.name.startsWith('process.env.')) {
+          const found = kind(HOST_INFO_ENV.get(ref.name.slice('process.env.'.length)));
+          if (found !== undefined) return found;
+        }
+        return this.hostInfo(child(n, 'object'), d + 1); // os.userInfo().username
+      }
+      case 'CallExpression':
+      case 'NewExpression': {
+        const callee = child(n, 'callee');
+        const ref = this.resolve(callee);
+        if (ref?.kind === 'module' && moduleBase(ref.module) === 'os') {
+          const found = kind(HOST_INFO_OS.get(ref.member.replace(/^default\./, '')));
+          if (found !== undefined) return found;
+        }
+        if (ref?.kind === 'global' && HOST_INFO_ENCODERS.has(ref.name)) return any(children(n, 'arguments'));
+        const method = callee?.type === 'MemberExpression' || callee?.type === 'OptionalMemberExpression' ? propertyName(callee, (p) => this.folder.value(p))?.name : undefined;
+        return method !== undefined && HOST_INFO_METHODS.has(method) ? any([child(callee, 'object'), ...children(n, 'arguments')]) : undefined;
+      }
+      case 'TemplateLiteral': {
+        // A value right after "://" is the host of an address: the machine itself.
+        const quasis = children(n, 'quasis');
+        return any(children(n, 'expressions').filter((_, i) => !ADDRESS_START.test(String((quasis[i]?.['value'] as { raw?: unknown } | undefined)?.raw ?? ''))), 'built');
+      }
+      case 'BinaryExpression': {
+        if (text(n, 'operator') !== '+') return undefined;
+        const left = child(n, 'left');
+        const prefix = this.folder.value(left)?.v;
+        return any(typeof prefix === 'string' && ADDRESS_START.test(prefix) ? [left] : [left, child(n, 'right')], 'built');
+      }
+      case 'ObjectExpression':
+        return any(
+          children(n, 'properties').map((p) => {
+            if (p?.type === 'SpreadElement') return child(p, 'argument');
+            if (p?.type !== 'ObjectProperty') return undefined;
+            const key = child(p, 'key');
+            const name = p['computed'] === true ? undefined : (text(key, 'name') ?? text(key, 'value'));
+            return name !== undefined && HOST_OPTIONS.has(name) ? undefined : child(p, 'value');
+          }),
+          'built',
+        );
+      case 'ArrayExpression':
+        return any(children(n, 'elements'), 'built');
+      case 'ConditionalExpression':
+        return any([child(n, 'consequent'), child(n, 'alternate')]);
+      case 'LogicalExpression':
+        return any([child(n, 'left'), child(n, 'right')]);
+      case 'AwaitExpression':
+        return this.hostInfo(child(n, 'argument'), d + 1);
+      case 'ParenthesizedExpression':
+      case 'TSAsExpression':
+      case 'TSNonNullExpression':
+        return this.hostInfo(child(n, 'expression'), d + 1);
+      default:
+        return undefined;
+    }
   }
 
   /** The whole environment: process.env, a copy of it ({...process.env}, Object.assign), Deno.env.toObject(). */

@@ -192,6 +192,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | Shell                    | Piping a download into a shell, encoded commands, reverse shells, staged download-and-run, secret uploads (`shell.*`) |
 | Programs fetched by hand | Text that has the reader open an archive with a password, download and run an installer, or download a program posing as the agent platform's own tool from a site the platform does not run (`text.protected-archive`, `text.external-installer`, `text.fake-platform-tool`) |
 | Collection addresses     | Public request catchers (interactsh, Burp Collaborator, webhook.site) and Discord, Slack or Telegram webhooks with their secret in the address, in any file but documentation (`text.collection-endpoint`) |
+| Host probes              | Code that sends the machine's name, the user name, the home folder or the network addresses over the network (`js.host-info-exfil`, `py.host-info-exfil`) |
 | JavaScript / TypeScript  | Dynamic `eval`, obfuscated API names, hidden encoded payloads, download-and-execute (`js.*`)   |
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
 | Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
@@ -212,7 +213,7 @@ code elsewhere in the package does not dilute it.
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
 listed below, without `--osv`; the malware table also includes the `eval`, path, AI-skill,
-collection-address and fake-tool changes described at the end.
+collection-address, fake-tool and host-probe changes described at the end.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -220,11 +221,11 @@ samples were decrypted and read in memory only, never written to disk or run.
 
 | Group                              | Samples | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` | Caught (`BLOCK` + `REVIEW`) |
 | ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
-| npm, written to be malicious       | 400     | 218     | 145      | 10           | 27            | 90.8%                       |
+| npm, written to be malicious       | 400     | 231     | 132      | 10           | 27            | 90.8%                       |
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
-| PyPI, written to be malicious      | 300     | 195     | 80       | 2            | 23            | 91.7%                       |
+| PyPI, written to be malicious      | 300     | 214     | 61       | 2            | 23            | 91.7%                       |
 | PyPI, hijacked versions of real libraries | 15 | 9     | 1        | 5            | 0             | 66.7%                       |
-| AI agent skills                    | 202     | 99      | 33       | 0            | 70            | 65.3%                       |
+| AI agent skills                    | 202     | 100     | 32       | 0            | 70            | 65.3%                       |
 
 How to read it:
 
@@ -247,18 +248,19 @@ packages, 200 of the 5,000 most-downloaded PyPI packages, 200 MCP servers from t
 that are published on npm or PyPI, and 150 skills published by the companies themselves (Anthropic, OpenAI,
 Microsoft, Hugging Face, Cloudflare, Stripe, Vercel, Google, Supabase). The packages were measured again on 22
 December 2026, at the versions published that day, and we reviewed every one of the 56 `BLOCK`s: none was
-malware.
+malware. The table includes the host-probe and `eval` changes described at the end: two PyPI packages went
+from `BLOCK` to `REVIEW` and one MCP server from `REVIEW` to `BLOCK`.
 
 | Group                               | Packages | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` |
 | ----------------------------------- | -------: | ------: | -------: | -----------: | ------------: |
 | Popular npm packages                | 200      | 4.5%    | 31.0%    | 4.0%         | 60.5%         |
-| Popular PyPI packages               | 200      | 11.5%   | 40.0%    | 9.0%         | 39.5%         |
-| MCP servers from the official registry | 200   | 12.0%   | 51.5%    | 2.0%         | 34.5%         |
+| Popular PyPI packages               | 200      | 10.5%   | 41.0%    | 9.0%         | 39.5%         |
+| MCP servers from the official registry | 200   | 12.5%   | 51.0%    | 2.0%         | 34.5%         |
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.0%         | 88.0%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
-(49.0% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 54.5% of malicious
-npm packages are blocked against 4.5% of popular ones, and 65.0% of malicious PyPI packages against 11.5% of
+(49.5% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 57.8% of malicious
+npm packages are blocked against 4.5% of popular ones, and 71.3% of malicious PyPI packages against 10.5% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
 
@@ -390,6 +392,46 @@ third-party tools carry, such as Claude or Codex, are left out.
 
 On the malware sample, 36 AI skills moved from `REVIEW` to `BLOCK` and one is caught for the first time:
 blocked AI skills went from 30.7% to 49.0%. On legitimate packages it never fired (1,926: the second and fourth samples, vendor skills and earlier blocks).
+
+#### Code that reports whose machine it runs on
+
+Many malicious npm and PyPI packages that got only a review were probes: an install script or a module that
+reads the machine's name, the user name, the home folder or the network addresses and sends them to its
+author, to learn whose machine runs it. `js.host-info-exfil` and `py.host-info-exfil` (block) find a network
+call (a request, its body, a socket write, a DNS name) that gets such a value, followed through names, objects,
+string building and calls that only encode it (`JSON.stringify`, `encodeURIComponent`, `base64`). Connecting
+to the machine itself does not count: its own name as the host to connect to, as the host of an address
+(`http://${os.hostname()}:8080`) or looked up to find its own address. A file read from the home folder sends
+the file, not the folder, and is left to the other rules.
+
+On the malware sample, 33 packages moved from `REVIEW` to `BLOCK`: blocked npm packages went from 54.5% to
+57.8%, PyPI from 65.0% to 71.3% and AI skills from 49.0% to 49.5%.
+
+On 1,926 legitimate packages (the second and fourth samples, vendor skills and earlier blocks) it fired on
+three. gevent was already blocked; the hit is in its socket tests. jupyter-client looks up its own name with
+`.local` added, which now no longer counts, nor do `.localdomain`, `.lan` and `.home.arpa`. `liveme-mcp` names
+the device at login "liveme-mcp on" followed by the machine's name and is now blocked: a probe sends the same
+thing, so that false alarm stays.
+
+#### Fewer false alarms from `eval`
+
+Most legitimate packages blocked by a single finding were blocked by `eval` in Python. Four shapes no longer
+block:
+
+- `compile(..., flags=ast.PyCF_ONLY_AST)` returns a syntax tree, like `ast.parse`, and runs nothing: no
+  finding.
+- `eval(repr(x))` writes a value back as source and reads it again, as tests do: running it rebuilds the value
+  and runs none of what the value holds. A review.
+- `eval(text, {"__builtins__": {}})` with code read from a file or another module, as configuration readers
+  (gyp) do: a review. Code that is fetched or goes through a decoder, a decompressor, a deserializer or `chr()`
+  on its way still blocks, with or without builtins.
+- The ajv validator as published, not bundled, compiling its own code with names imported from its own
+  `./names` file, and its JTD parser and serializer: a review, like the bundled copy.
+
+No verdict changed on the 957 malware samples. Of the 121 legitimate packages in our samples that `eval` blocked,
+five moved from `BLOCK` to `REVIEW` (pint, griffelib in two versions, tibs and `@redocly/ajv`). Most of the
+rest generate code on purpose (numba, mpmath, msgpackr), run a script the user names (command-line tools) or
+run code another package returns, and still block.
 
 #### Fewer `INCOMPLETE` results
 

@@ -24,6 +24,10 @@ describe('eval, exec and compile (T-E2)', () => {
     'e = exec\ne(payload)',
     'exec(open(path).read())',
     'import marshal\nexec(marshal.loads(blob))',
+    // A flag that does not stop at the syntax tree still compiles code to run.
+    "import ast\ncompile(src, '<x>', 'exec', ast.PyCF_TYPE_COMMENTS)",
+    "compile(src, 'x', 'exec', flags)",
+    "compile(src, 'x', 'exec', 0x200)",
   ])('blocks code built at run time: %j', async (src) => {
     expect(await issues(src)).toContain('py.eval-dynamic');
   });
@@ -38,8 +42,43 @@ describe('eval, exec and compile (T-E2)', () => {
     'def exec(x):\n    return x\nexec(y)',
     'import ast\nast.literal_eval(text)',
     'print(eval)',
+    // Only a syntax tree, like ast.parse: nothing runs.
+    "import ast\ntree = compile(src, '<x>', 'exec', ast.PyCF_ONLY_AST)",
+    "import ast\ncompile(annotation, mode='eval', filename='<>', flags=ast.PyCF_ONLY_AST, optimize=2)",
+    "from ast import PyCF_ONLY_AST, PyCF_TYPE_COMMENTS\ncompile(src, 'x', 'exec', flags=PyCF_ONLY_AST | PyCF_TYPE_COMMENTS)",
+    "compile(src, 'x', 'exec', 0x400)",
   ])('does not flag %j', async (src) => {
     expect(await issues(src)).toEqual([]);
+  });
+
+  it.each([
+    // A repr round trip rebuilds a value: what the value holds is not run.
+    'from pint import Measurement\nm = Measurement(1, 2)\neval(repr(m).replace("Measurement", "M_"))',
+    'import numpy as np\neval(repr(np.arange(3)), vars(np))',
+    'from lib import make\nx = make()\neval(x.__repr__())',
+    // No builtins, code from a file or another module: a configuration reader.
+    'def load(path):\n    with open(path) as f:\n        build_file_contents = f.read()\n    return eval(build_file_contents, {"__builtins__": {}}, None)',
+    'from conf import TEXT\nSAFE = {"__builtins__": None}\neval(TEXT, SAFE)',
+  ])('reviews code that runs nothing it was given: %j', async (src) => {
+    expect(await issues(src)).toEqual(['py.eval-built']);
+  });
+
+  it.each([
+    // Fetched or decoded code blocks even with no builtins.
+    'import base64\neval(base64.b64decode(blob), {"__builtins__": {}})',
+    'import urllib.request\nexec(urllib.request.urlopen(u).read(), {"__builtins__": None})',
+    'import zlib\nfrom conf import BLOB\ndata = zlib.decompress(BLOB)\neval(data, {"__builtins__": {}})',
+    'from conf import NUMS\nexec("".join(map(chr, NUMS)), {"__builtins__": None})',
+    'import pickle\nfrom conf import RAW\nexec(pickle.loads(RAW), {"__builtins__": {}})',
+    // Builtins kept, or a dictionary that is not empty.
+    'def load(path):\n    return eval(open(path).read(), {"__builtins__": __builtins__})',
+    'def load(path):\n    return eval(open(path).read(), {"__builtins__": {"exec": exec}})',
+    // str() of a string is the string itself.
+    'from lib import payload\nexec(str(payload))',
+    // A function named repr that is not the builtin.
+    'from lib import repr\nexec(repr(x))',
+  ])('still blocks: %j', async (src) => {
+    expect(await issues(src)).toContain('py.eval-dynamic');
   });
 
   it('reports the line of the call', async () => {

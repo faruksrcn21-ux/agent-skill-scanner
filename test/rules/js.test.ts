@@ -212,6 +212,11 @@ function compile(sourceCode) {
     ['quoted keys and a bare Name class', 'const n = { "self": new Name("self"), "scope": new Name("scope") }; const f = new Function(`${n.self}`, `${n.scope}`, code);'],
     // Vite (as in @modelcontextprotocol/inspector) writes every string as a template literal.
     ['ajv bundled by Vite', 'var a={this:new t.Name(`this`),self:new t.Name(`self`),scope:new t.Name(`scope`)};let i=Function(`${r.default.self}`,`${r.default.scope}`,g)(this,this.scope.get());'],
+    // Unbundled, as published: the names come from the validator's own names file.
+    ['ajv unbundled', 'const names_1 = require("./names");\nfunction compile(sourceCode) { return new Function(`${names_1.default.self}`, `${names_1.default.scope}`, sourceCode); }'],
+    ['ajv unbundled TypeScript', 'import N from "./names";\nconst makeValidate = new Function(`${N.self}`, `${N.scope}`, sourceCode);'],
+    ['its JTD parser', 'const names_1 = require("../compile/names");\nconst parse = new Function(`${names_1.default.scope}`, sourceCode);'],
+    ['its JTD parser bundled', `${NAMES} const parse = new Function(\`\${n.scope}\`, sourceCode);`],
   ])('reviews instead of blocking: %s', (_, src) => {
     expect(issues(src)).toEqual(['js.eval-codegen']);
   });
@@ -245,6 +250,11 @@ function compile(sourceCode) {
     ['plain strings', fn('"self"', '"scope"', 'src')],
     ['a fourth argument', `${NAMES} new Function(\`\${n.self}\`, \`\${n.scope}\`, a, src);`],
     ['two arguments', `${NAMES} new Function(\`\${n.self}\`, src);`],
+    ['names from a package, not its own file', 'const n = require("names");\nnew Function(`${n.default.self}`, `${n.default.scope}`, src)'],
+    ['names from another file', 'const n = require("./payload");\nnew Function(`${n.default.self}`, `${n.default.scope}`, src)'],
+    ['names from a file that only ends in names', 'const n = require("./usernames");\nnew Function(`${n.self}`, `${n.scope}`, src)'],
+    ['imported names and a body built from pieces', 'const n = require("./names");\nnew Function(`${n.self}`, `${n.scope}`, "return " + x)'],
+    ['imported names and a decoded body', 'const n = require("./names");\nnew Function(`${n.scope}`, atob(x))'],
   ])('still blocks code built at run time: %s', (_, src) => {
     expect(issues(src)).toContain('js.eval-dynamic');
     expect(issues(src)).not.toContain('js.eval-codegen');

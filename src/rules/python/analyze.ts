@@ -28,6 +28,11 @@ const dotted = (n: PyNode | undefined): string =>
 const moduleBase = (name: string): string => name.split('.')[0] ?? name;
 
 const EVAL_BUILTINS: ReadonlySet<string> = new Set(['eval', 'exec', 'compile', 'execfile']);
+/** Modules whose calls decode or unpack data, and the nodes looked at for one on the way to eval (T-E2, T-B5). */
+const TRANSFORM_MODULES: ReadonlySet<string> = new Set(['base64', 'binascii', 'codecs', 'zlib', 'gzip', 'bz2', 'lzma', 'marshal', 'pickle', 'dill', 'cloudpickle']);
+const TRANSFORM_NODES = 200;
+/** ast.PyCF_ONLY_AST: compile returns a syntax tree, not code (T-E2). */
+const PYCF_ONLY_AST = 0x400;
 const MODULE_LOADS: ReadonlySet<string> = new Set([
   '__import__', 'importlib.import_module', 'importlib.__import__', 'runpy.run_path', 'runpy.run_module', 'imp.load_source',
 ]);
@@ -76,6 +81,37 @@ const EXEC_MODULES: ReadonlySet<string> = new Set(['sh', 'plumbum', 'pexpect', '
 const ENV_DUMPS: ReadonlySet<string> = new Set(['json.dumps', 'json.dump', 'str', 'repr', 'print', 'pickle.dumps', 'yaml.dump', 'yaml.safe_dump']);
 /** Builtins that copy every item of what they get: dict(os.environ.items()), sorted(os.environ.values()). */
 const WHOLE_COPIES: ReadonlySet<string> = new Set(['dict', 'list', 'tuple', 'set', 'sorted']);
+/** T-E5: calls whose result names this machine or its user: what a probe sends home to learn whose machine runs it. */
+const HOST_INFO_CALLS: ReadonlyMap<string, HostKind> = new Map([
+  ['socket.gethostname', 'host'], ['socket.getfqdn', 'host'], ['platform.node', 'host'], ['platform.uname', 'host'], ['os.uname', 'host'],
+  ['getpass.getuser', 'user'], ['os.getlogin', 'user'], ['pathlib.Path.home', 'home'], ['uuid.getnode', 'net'],
+]);
+const HOST_INFO_ENV: ReadonlyMap<string, HostKind> = new Map([
+  ['USER', 'user'], ['USERNAME', 'user'], ['LOGNAME', 'user'], ['USERDOMAIN', 'user'], ['HOSTNAME', 'host'], ['COMPUTERNAME', 'host'],
+  ['HOME', 'home'], ['USERPROFILE', 'home'],
+]);
+/** Kinds of such values; a probe sends more than one, a login names the device by one. */
+type HostKind = 'host' | 'user' | 'home' | 'net';
+const HOST_KINDS_MIN = 1;
+/** Calls that only encode the value they get. */
+const HOST_INFO_ENCODERS: ReadonlySet<string> = new Set([
+  'str', 'repr', 'bytes', 'dict', 'list', 'tuple', 'json.dumps', 'base64.b64encode', 'base64.urlsafe_b64encode', 'base64.b32encode',
+  'base64.b16encode', 'binascii.hexlify', 'urllib.parse.urlencode', 'urllib.parse.quote', 'urllib.parse.quote_plus', 'urllib.urlencode', 'urllib.quote',
+]);
+/** Methods that keep the value they are called on in their result. */
+const HOST_INFO_METHODS: ReadonlySet<string> = new Set(['encode', 'decode', 'hex', 'lower', 'upper', 'strip', 'replace', 'join', 'format']);
+/** Name lookups: looking up this machine's own name finds its own address, which names the machine too. */
+const HOST_LOOKUPS: ReadonlySet<string> = new Set(['socket.gethostbyname', 'socket.gethostbyname_ex', 'socket.getaddrinfo', 'socket.getfqdn', 'socket.gethostbyaddr']);
+/** Network calls whose first argument is the host to connect to: this machine's name there connects to itself. */
+const DESTINATION_CALLS: ReadonlySet<string> = new Set([
+  'create_connection', 'HTTPConnection', 'HTTPSConnection', 'FTP', 'FTP_TLS', 'SMTP', 'SMTP_SSL', 'Telnet', 'connect', 'bind',
+]);
+/** Suffixes of the machine's own name on the local network (T-E5). */
+const LOCAL_SUFFIX = /^\.(?:local|localdomain|lan|home\.arpa)\.?$/;
+/** Keyword arguments and dictionary keys that name the host to connect to. */
+const HOST_KEYS: ReadonlySet<string> = new Set(['host', 'hostname', 'server_hostname', 'source_address']);
+/** Methods of a socket, connection or session that send what they get. */
+const SEND_METHODS: ReadonlySet<string> = new Set(['send', 'sendall', 'sendto', 'write', 'request', 'post', 'put', 'patch', 'get', 'urlopen', 'putrequest', 'putheader']);
 /** Network calls outside the network modules (T-E15). */
 const NET_CALLS: ReadonlySet<string> = new Set(['asyncio.open_connection', 'asyncio.start_server', 'asyncio.open_unix_connection']);
 const PATH_JOINS: ReadonlySet<string> = new Set([
@@ -353,7 +389,10 @@ class Analysis {
   private readonly attributes = new Map<string, PyNode[]>();
   private readonly returns = new Map<string, PyNode[]>();
   private readonly classes = new Set<string>();
-  private readonly evals: { readonly node: PyNode; readonly origin: Origin | undefined }[] = [];
+  /** T-E5: kinds of host values found under the network call being looked at. */
+  private readonly hostKinds = new Set<HostKind>();
+  /** restricted: run with no builtins ({"__builtins__": {}}), as configuration readers do (T-E2). */
+  private readonly evals: { readonly node: PyNode; readonly origin: Origin | undefined; readonly restricted: boolean }[] = [];
   private originBudget = 0;
   /** Whether the code reached a value known only at run time (a parameter, an attribute, __file__). */
   private originOpen = false;
@@ -428,6 +467,137 @@ class Analysis {
       default:
         return false;
     }
+  }
+
+  /**
+   * T-E5: a network call that sends a value naming this machine or its user. A lookup of the machine's own name
+   * finds its own address, and a host to connect to connects to itself: those count only when the value is built
+   * into a larger name.
+   */
+  private hostInfoSink(n: PyNode, name: string, args: PyNode | undefined): void {
+    const lookup = HOST_LOOKUPS.has(name) || moduleBase(name) === 'dns';
+    const destination = DESTINATION_CALLS.has(name.slice(name.lastIndexOf('.') + 1));
+    const values = args?.children.flatMap((c, i) => {
+      if (c.type === 'comment') return [];
+      if (c.type !== 'keyword_argument') return destination && i === args.children.findIndex((x) => x.type !== 'comment') ? [] : [c];
+      return HOST_KEYS.has(field(c, 'name')?.text ?? '') ? [] : (field(c, 'value') ?? []);
+    }) ?? [];
+    this.hostKinds.clear();
+    let sent = false;
+    for (const v of values) {
+      const found = this.hostInfo(v);
+      if (found === 'built' ? !(lookup && this.ownLocalName(v)) : found === 'value' && !lookup) sent = true;
+    }
+    if (sent && this.hostKinds.size >= HOST_KINDS_MIN) this.hit('py.host-info-exfil', n);
+  }
+
+  /** A socket, connection or session made by a network call, or a name bound to one. */
+  private networkMade(n: PyNode | undefined, d = 0): boolean {
+    if (n === undefined || d > 3) return false;
+    if (n.type === 'identifier') return this.networkMade(this.scope.constInit(n.text ?? ''), d + 1);
+    if (n.type === 'parenthesized_expression' || n.type === 'await') return this.networkMade(n.children[0], d + 1);
+    if (n.type !== 'call') return false;
+    const ref = this.resolve(field(n, 'function'));
+    return ref?.kind === 'module' && NET_MODULES.has(moduleBase(ref.module));
+  }
+
+  /**
+   * T-E5: a value naming this machine or its user, followed through names, containers, string building and
+   * calls that only encode it. A value right after "://" in a string is the host of an address: the machine
+   * itself. 'value' is the value itself, 'built' a string or container that holds it.
+   */
+  private hostInfo(n: PyNode | undefined, d = 0): 'value' | 'built' | undefined {
+    if (n === undefined || d > 10) return undefined;
+    // Every part is looked at, so that hostKinds gets each kind sent.
+    const any = (nodes: readonly (PyNode | undefined)[], as?: 'built'): 'value' | 'built' | undefined => {
+      let out: 'value' | 'built' | undefined;
+      for (const x of nodes) out = this.hostInfo(x, d + 1) ?? out;
+      return out === undefined ? undefined : (as ?? out);
+    };
+    const kind = (k: HostKind | undefined): 'value' | undefined => {
+      if (k === undefined) return undefined;
+      this.hostKinds.add(k);
+      return 'value';
+    };
+    switch (n.type) {
+      case 'identifier':
+        return this.hostInfo(this.scope.constInit(n.text ?? ''), d + 1);
+      case 'parenthesized_expression':
+      case 'await':
+      case 'interpolation':
+        return this.hostInfo(n.children[0], d + 1);
+      case 'attribute':
+        return this.hostInfo(field(n, 'object'), d + 1); // os.uname().nodename
+      case 'subscript': {
+        const base = this.resolve(field(n, 'value'));
+        if (base !== undefined && qualified(base) === 'os.environ') return kind(this.hostEnv(field(n, 'subscript')));
+        return undefined;
+      }
+      case 'call': {
+        const fn = field(n, 'function');
+        const args = field(n, 'arguments');
+        const pos = positional(args);
+        const ref = this.resolve(fn);
+        const name = ref === undefined ? '' : qualified(ref);
+        if (HOST_INFO_CALLS.has(name)) return kind(HOST_INFO_CALLS.get(name));
+        if (name === 'os.path.expanduser') return asString(this.value(pos[0])) === '~' ? kind('home') : undefined;
+        if (name === 'os.getenv' || name === 'os.environ.get') return kind(this.hostEnv(pos[0]));
+        // The address of the machine's own name: socket.gethostbyname(socket.gethostname()).
+        if (HOST_LOOKUPS.has(name)) return this.hostInfo(pos[0], d + 1) === 'value' ? kind('net') : undefined;
+        if (HOST_INFO_ENCODERS.has(name)) return any(argValues(args));
+        const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
+        if (method === undefined || !HOST_INFO_METHODS.has(method)) return undefined;
+        if (method === 'format' && this.addressTemplate(asString(this.value(field(fn, 'object'))))) return undefined;
+        return any([field(fn, 'object'), ...argValues(args)], method === 'format' || method === 'join' ? 'built' : undefined);
+      }
+      case 'string':
+        return any(n.children.filter((c, i) => c.type === 'interpolation' && !/:\/\/$/.test(n.children[i - 1]?.text ?? '')), 'built');
+      case 'concatenated_string':
+        return any(n.children, 'built');
+      case 'binary_operator': {
+        const left = field(n, 'left');
+        if (n.op === '+') return any(/:\/\/$/.test(asString(this.value(left)) ?? '') ? [left] : [left, field(n, 'right')], 'built');
+        if (n.op === '%') return this.addressTemplate(asString(this.value(left))) ? undefined : any([field(n, 'right')], 'built');
+        return undefined;
+      }
+      case 'dictionary':
+        return any(
+          n.children.map((c) => {
+            if (c.type === 'dictionary_splat') return c.children[0];
+            if (c.type !== 'pair') return undefined;
+            return HOST_KEYS.has(asString(this.value(field(c, 'key'))) ?? '') ? undefined : field(c, 'value');
+          }),
+          'built',
+        );
+      case 'list':
+      case 'tuple':
+      case 'set':
+        return any(n.children, 'built');
+      case 'conditional_expression':
+        return any(n.children);
+      default:
+        return undefined;
+    }
+  }
+
+  /** The machine's own name on the local network: socket.gethostname() + ".local", f"{name}.local". */
+  private ownLocalName(n: PyNode): boolean {
+    if (n.type === 'binary_operator' && n.op === '+') {
+      return LOCAL_SUFFIX.test(asString(this.value(field(n, 'right'))) ?? '') && this.hostInfo(field(n, 'left')) === 'value';
+    }
+    if (n.type !== 'string') return false;
+    const parts = n.children.filter((c) => c.type === 'interpolation' || c.type === 'string_content');
+    return parts.length === 2 && parts[0]?.type === 'interpolation' && this.hostInfo(parts[0]) === 'value' && LOCAL_SUFFIX.test(parts[1]?.text ?? '');
+  }
+
+  /** A host variable named in os.environ['USER'] / os.getenv('USERNAME'). */
+  private hostEnv(n: PyNode | undefined): HostKind | undefined {
+    return HOST_INFO_ENV.get(asString(this.value(n)) ?? '');
+  }
+
+  /** A format string whose first placeholder is the host of an address: "http://{}:8080/". */
+  private addressTemplate(s: string | undefined): boolean {
+    return s !== undefined && /:\/\/(?:\{|%)/.test(s);
   }
 
   /** An iterable that yields every value of the environment: os.environ.items() / .values(), or one bound to a name. */
@@ -602,7 +772,9 @@ class Analysis {
     // what it runs (obfuscated names, undecodable loops, payloads) makes every eval in it block.
     const hiding = HIDING_ISSUES.some((issue) => this.out.has(issue));
     for (const e of this.evals) {
-      if (e.origin === undefined && !hiding) {
+      // With no builtins, code read from a file or another module is a review; fetched, decoded or blob code blocks.
+      const contained = e.restricted && (e.origin === 'file' || e.origin === 'opaque' || e.origin === 'budget');
+      if ((e.origin === undefined || contained) && !hiding) {
         this.hit('py.eval-built', e.node);
         continue;
       }
@@ -735,6 +907,11 @@ class Analysis {
     if (ref !== undefined) {
       const name = qualified(ref);
       if (ref.obfuscated) return 'opaque';
+      // repr() writes a value back as source: running that rebuilds the value and runs none of what it holds.
+      if (name === 'repr' && ref.kind === 'global') {
+        this.originOpen = true;
+        return undefined;
+      }
       if (FILE_OPENS.has(name)) {
         if (!this.isFixedPath(args[0], 0)) return 'file';
         this.originOpen = true; // the contents of a file the package ships: scanned as a file of its own
@@ -754,6 +931,10 @@ class Analysis {
       const method = field(fn, 'attribute')?.text ?? '';
       const receiver = field(fn, 'object');
       if (PASS_METHODS.has(method)) return this.origin(receiver, seen) ?? this.originOfAll(args, seen);
+      if (method === '__repr__' && args.length === 0) {
+        this.originOpen = true;
+        return undefined;
+      }
       if (method === 'open') {
         // Path(...).open(): a file the package ships when the path is fixed in it.
         if (!this.isFixedPath(receiver, 0)) return 'file';
@@ -934,7 +1115,12 @@ class Analysis {
     if (ref !== undefined) {
       if (ref.obfuscated && isSensitive(ref)) this.hit('py.obfuscated-name', n);
       const name = qualified(ref);
-      if (ref.kind === 'global' && EVAL_BUILTINS.has(name)) this.evalSink(n, pos[0] ?? keyword(args, 'source'));
+      if (ref.kind === 'global' && EVAL_BUILTINS.has(name)) {
+        if (!(name === 'compile' && this.onlySyntaxTree(pos[3] ?? keyword(args, 'flags')))) {
+          const code = pos[0] ?? keyword(args, 'source');
+          this.evalSink(n, code, name !== 'compile' && this.noBuiltins(pos[1] ?? keyword(args, 'globals')) && !this.transforms(code, new Set()));
+        }
+      }
       else if (MODULE_LOADS.has(name)) this.moduleLoad(n, pos[0]);
       else if (ref.kind === 'global' && name === 'getattr') this.getattrSink(n, pos[0], pos[1]);
       else if (COMMAND_SINKS.has(name)) this.commandSink(n, pos[0] ?? keyword(args, 'args'));
@@ -951,6 +1137,11 @@ class Analysis {
       if (TREE_REMOVES.has(name)) this.danger(n);
       const sendsEnv = ENV_DUMPS.has(name) || (ref.kind === 'module' && NET_MODULES.has(moduleBase(ref.module)));
       if (sendsEnv && argValues(args).some((a) => this.isEnviron(a))) this.cap('secrets', n);
+      if (ref.kind === 'module' && NET_MODULES.has(moduleBase(ref.module))) this.hostInfoSink(n, name, args);
+    }
+    // T-E5: data sent through a socket, connection or session a network call made: s.send(data), conn.request(...).
+    if (fn?.type === 'attribute' && SEND_METHODS.has(field(fn, 'attribute')?.text ?? '') && this.networkMade(field(fn, 'object'))) {
+      this.hostInfoSink(n, field(fn, 'attribute')?.text ?? '', args);
     }
     if (fn?.type === 'attribute' && field(fn, 'attribute')?.text === 'joinpath') this.strings(this.partial(n), n);
     const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
@@ -978,8 +1169,22 @@ class Analysis {
     if (c?.decoded === true && typeof c.v === 'string') this.out.payload(c.v, n.line);
   }
 
+  /**
+   * T-E2: compile flags that stop at the syntax tree (ast.PyCF_ONLY_AST, 0x400): the call parses like ast.parse
+   * and returns no code to run. A flag whose value is not known counts as code.
+   */
+  private onlySyntaxTree(flags: PyNode | undefined, d = 0): boolean {
+    if (flags === undefined || d > 8) return false;
+    const v = this.value(flags)?.v;
+    if (typeof v === 'number') return (v & PYCF_ONLY_AST) !== 0;
+    if (flags.type === 'binary_operator' && flags.op === '|') return this.onlySyntaxTree(field(flags, 'left'), d + 1) || this.onlySyntaxTree(field(flags, 'right'), d + 1);
+    if (flags.type === 'parenthesized_expression') return this.onlySyntaxTree(flags.children[0], d + 1);
+    const ref = this.resolve(flags);
+    return ref !== undefined && qualified(ref) === 'ast.PyCF_ONLY_AST';
+  }
+
   /** eval / exec / compile (T-E2): fixed code is reviewed, code built at run time blocks. */
-  private evalSink(n: PyNode, code: PyNode | undefined): void {
+  private evalSink(n: PyNode, code: PyNode | undefined, restricted = false): void {
     if (code === undefined) return;
     const c = this.value(code);
     if (c !== undefined && isScalar(c.v)) {
@@ -991,7 +1196,43 @@ class Analysis {
     this.originOpen = false;
     const origin = this.origin(code, new Set());
     // Built only from literals, yet too long or too deep to fold: what it runs was never checked (T-B5).
-    this.evals.push({ node: n, origin: origin ?? (this.originOpen ? undefined : 'budget') });
+    this.evals.push({ node: n, origin: origin ?? (this.originOpen ? undefined : 'budget'), restricted });
+  }
+
+  /**
+   * T-E2: code that goes through a decoder, a decompressor, a deserializer, chr() or a network call on its way to
+   * eval, followed through names bound in the file. Such code is not a configuration file being read.
+   */
+  private transforms(n: PyNode | undefined, seen: Set<PyNode>): boolean {
+    if (n === undefined || seen.has(n) || seen.size > TRANSFORM_NODES) return false;
+    seen.add(n);
+    if (n.type === 'identifier') {
+      // chr passed to map(): "".join(map(chr, codes)).
+      if (n.text === 'chr' && this.resolve(n)?.kind === 'global') return true;
+      return (this.bindings.get(n.text ?? '') ?? []).some((v) => this.transforms(v, seen));
+    }
+    if (n.type === 'call') {
+      const fn = field(n, 'function');
+      const ref = this.resolve(fn);
+      const name = ref === undefined ? '' : qualified(ref);
+      const method = fn?.type === 'attribute' ? field(fn, 'attribute')?.text : undefined;
+      if (name in DECODERS || DESERIALIZERS.has(name) || TRANSFORM_MODULES.has(moduleBase(name)) || name === 'chr') return true;
+      if (ref?.kind === 'module' && NET_MODULES.has(moduleBase(ref.module))) return true;
+      if (method === 'decode' || method === 'decompress' || method === 'fromhex' || method === 'translate') return true;
+    }
+    return n.children.some((c) => this.transforms(c, seen));
+  }
+
+  /** T-E2: a globals dictionary written in the call, or bound once to a name, whose "__builtins__" is {} or None. */
+  private noBuiltins(globals: PyNode | undefined, d = 0): boolean {
+    if (globals === undefined || d > 3) return false;
+    if (globals.type === 'identifier') return this.noBuiltins(this.scope.constInit(globals.text ?? ''), d + 1);
+    if (globals.type !== 'dictionary') return false;
+    return globals.children.some((c) => {
+      if (c.type !== 'pair' || asString(this.value(field(c, 'key'))) !== '__builtins__') return false;
+      const v = field(c, 'value');
+      return v?.type === 'none' || (v?.type === 'dictionary' && !v.children.some((x) => x.type !== 'comment'));
+    });
   }
 
   /** __import__ / importlib.import_module / runpy (T-E2). */
