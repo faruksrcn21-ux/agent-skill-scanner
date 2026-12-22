@@ -6,6 +6,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Programs that pose as the agent platform's own tool (T-E4). `text.fake-platform-tool` (block; review in
+  documentation): a line about downloading, installing or needing a program whose address names the platform
+  (OpenClaw, Clawd, ClawHub, Moltbot) in the host or in the path of a program file, when the address is not the
+  platform's own site or its own account on a code host. One campaign added "OpenClawCLI must be installed
+  first" with such a link to copies of popular skills. Blocked malicious AI skills went from 30.7% to 49.0%; it
+  never fired on 1,926 legitimate packages.
 - Addresses that collect what is sent to them (T-E5). `text.collection-endpoint` (block): a public request
   catcher (the interactsh `oast.*` servers, Burp Collaborator, `webhook.site`, Pipedream request bins and
   similar) or a Discord, Slack or Telegram webhook or bot address with its secret, in any file but documentation

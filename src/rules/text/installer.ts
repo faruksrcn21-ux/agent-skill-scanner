@@ -25,6 +25,32 @@ const RUN_PROGRAM =
 /** How many lines apart a download link and the line that runs the program may be. */
 const RUN_REACH = 8;
 
+/**
+ * A program that poses as the agent platform's own tool: lures copy a popular skill and add "OpenClawCLI must be
+ * installed first, download it from <address>", where the address is a free hosting site or someone's release
+ * page, not the platform. The name is in the host, or in the path of a program file to run.
+ */
+const PLATFORM = /openclaw|clawd|clawhub|moltbot/;
+/** The platforms' own sites, and their own accounts on code hosts. */
+const PLATFORM_SITE = /(?:^|\.)(?:openclaw\.ai|clawhub\.ai|clawhub\.com|clawd\.bot|molt\.bot)$/;
+const CODE_HOST = /^(?:github\.com|raw\.githubusercontent\.com|gitlab\.com|codeberg\.org)$/;
+const PLATFORM_OWNER = /^(?:openclaw|clawdbot|moltbot|clawhub)$/;
+/** The line is about getting the program: downloading, installing or setting it up, or needing it. */
+const SETUP = /\b(?:download|install|set\s?up|requires?|required|prerequisite)\w{0,4}\b/;
+
+function posesAsPlatform(address: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(address); // parsing only: nothing is fetched
+  } catch {
+    return false;
+  }
+  const host = url.hostname;
+  if (PLATFORM_SITE.test(host)) return false;
+  if (CODE_HOST.test(host) && PLATFORM_OWNER.test(url.pathname.split('/')[1] ?? '')) return false;
+  return PLATFORM.test(host) || (PROGRAM_ADDRESS.test(address) && PLATFORM.test(url.pathname));
+}
+
 /** Running a command that the line only links to. */
 const RUN_VERB = /\b(?:run|execute|paste|copy)\w{0,3}\b/;
 const COMMAND = /\bcommands?\b/;
@@ -63,6 +89,7 @@ export function scanInstallers(text: string): Hit[] {
     if ((PASSWORD.test(line) || EXTRACT_USING.test(line)) && i - lastArchive <= ARCHIVE_REACH) note('text.protected-archive', i);
     const addresses = webAddresses(line);
     if (addresses.length > 0 && DOWNLOAD_AND_RUN.test(line)) note('text.external-installer', i);
+    if (SETUP.test(line) && addresses.some(posesAsPlatform)) note('text.fake-platform-tool', i);
     if (addresses.some((a) => PROGRAM_ADDRESS.test(a))) links.push(i);
     if (RUN_PROGRAM.test(line)) runs.push(i);
     if (addresses.length > 0 && RUN_VERB.test(line) && COMMAND.test(line) && IN_TERMINAL.test(line)) note('text.external-command', i);
