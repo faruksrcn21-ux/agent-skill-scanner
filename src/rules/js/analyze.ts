@@ -85,7 +85,15 @@ function syntaxErrors(ast: AstNode, flavor: JsFlavor): unknown[] {
 interface Reading {
   readonly plugins: readonly ParserPlugin[];
   readonly sourceType: 'unambiguous' | 'script';
+  /** The text to read, when it is not the file as written. */
+  readonly source?: string;
 }
+
+/**
+ * `export = function f(): T;`, a function without body, as some build tools write `export default` into .d.cts
+ * files. No parser reads it; in a declaration file it means `export declare function f(): T;`. Same lines.
+ */
+const EXPORT_ASSIGNED_FUNCTION = /\bexport[ \t]{0,20}=[ \t]{0,20}function\b/g;
 
 /**
  * T-G6: the other readings of a file whose first reading has errors, in order. One is used only if it reads
@@ -94,17 +102,22 @@ interface Reading {
  * - A script, for a file without import or export: Node runs CommonJS as a sloppy script, where `package` is a
  *   name and a function may share a name with a var. Babel reads such a file as a strict module first.
  * - Flow annotations, for JavaScript: they are stripped before the code runs, like TypeScript's.
+ * - In a declaration file, `export = function` read as `export declare function`.
  */
 function* otherReadings(source: string, flavor: JsFlavor, first: AstNode | undefined): Generator<Reading> {
   const [usual, other] = DECORATORS;
   if (source.includes('@')) yield { plugins: [...PLUGINS[flavor], other], sourceType: 'unambiguous' };
   if (child(first, 'program')?.['sourceType'] === 'script') yield { plugins: [...PLUGINS[flavor], usual], sourceType: 'script' };
   if (flavor === 'js') yield { plugins: [...PLUGINS.js, 'flow', usual], sourceType: 'unambiguous' };
+  if (flavor === 'dts') {
+    const declared = source.replace(EXPORT_ASSIGNED_FUNCTION, 'export declare function');
+    if (declared !== source) yield { plugins: [...PLUGINS.dts, usual], sourceType: 'unambiguous', source: declared };
+  }
 }
 
 function parseSource(source: string, flavor: JsFlavor): AstNode {
-  const read = ({ plugins, sourceType }: Reading): AstNode =>
-    parse(source, { ...PARSE_OPTIONS, sourceType, plugins: [...plugins] }) as unknown as AstNode;
+  const read = ({ plugins, sourceType, source: text = source }: Reading): AstNode =>
+    parse(text, { ...PARSE_OPTIONS, sourceType, plugins: [...plugins] }) as unknown as AstNode;
   let failure: unknown;
   let ast: AstNode | undefined;
   try {

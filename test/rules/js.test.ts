@@ -489,6 +489,17 @@ describe('parsing (T-G6, T-B4)', () => {
     expect(issues('eval(<any>x)', 'dts')).toEqual(['js.eval-dynamic']); // a type assertion, not JSX
   });
 
+  // T-G6: some build tools turn `export default function f(): T;` into `export = function f(): T;` in .d.cts files
+  // (@jridgewell/trace-mapping), which no parser reads. In a declaration file only, it is read as a declaration.
+  it('reads export = of a function without body in a declaration file only', () => {
+    const cts = "import type { S } from './s.cts';\nexport =       function maybeSort(m: S[][], owned: boolean): S[][];\nexport declare function cmp(a: S, b: S): number;\n";
+    expect(issues(cts, 'dts')).toEqual([]);
+    expect(issues(cts, 'ts')).toEqual(['js.parse-error']);
+    expect(issues(`${cts}eval(atob(x))`, 'dts')).toContain('js.eval-dynamic');
+    expect(issues(`${cts}const a = 1 +;`, 'dts')).toEqual(['js.parse-error']);
+    expect(issues('export = function f(a: number) { return a; }', 'dts')).toEqual([]);
+  });
+
   it('accepts names declared twice in a declaration file only', () => {
     const twice = 'declare const Base: typeof HTMLElement;\ntype Size = 1;\ndeclare const Base: typeof HTMLElement;\ntype Size = 2;\n';
     expect(issues(twice, 'dts')).toEqual([]);

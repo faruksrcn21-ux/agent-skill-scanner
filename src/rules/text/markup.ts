@@ -83,6 +83,29 @@ export const blankTemplates = (body: string): string =>
     .replace(TEMPLATE_VALUE, (t) => '0' + blank(t.slice(1)))
     .replace(TEMPLATE_STATEMENT, blank);
 
+/**
+ * A placeholder in a code template: `{{ Name }}` with a plain name inside (not `{{ width: 1 }}`, a JSX style
+ * object), `<%= x %>`, `@@NAME@@`, `%%NAME%%`.
+ */
+const CODE_PLACEHOLDER = /\{\{[ \t]{0,5}[A-Za-z_$][\w$.-]{0,100}[ \t]{0,5}\}\}|<%[=-][^\n]{0,500}?%>|@@\w{1,100}@@|%%\w{1,100}%%/g;
+
+/**
+ * The same tags in a code template that a skill gives the agent to fill in: there a placeholder is often part of a
+ * name (`interface {{StoreName}}State`), so each becomes a name of the same length, `_0___`, `_1___`: one name per
+ * placeholder, as the agent would fill in, so two placeholders never declare the same name. A name stands wherever a
+ * name or a value may. Statement tags become blanks. Only for code that does not parse as written.
+ */
+export const fillTemplates = (body: string): string => {
+  const names = new Map<string, string>();
+  return body
+    .replace(CODE_PLACEHOLDER, (t) => {
+      let name = names.get(t);
+      if (name === undefined) names.set(t, (name = `_${names.size.toString(36)}`.padEnd(t.length, '_')));
+      return name;
+    })
+    .replace(TEMPLATE_STATEMENT, blank);
+};
+
 /** True for an HTML tag that runs script: a script tag, an event attribute or a javascript: link. */
 export const tagRunsScript = (tag: string): boolean => SCRIPT_OPEN.test(tag) || EVENT_ATTRIBUTE.test(tag) || JS_URL.test(tag);
 

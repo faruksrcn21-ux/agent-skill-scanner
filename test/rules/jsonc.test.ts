@@ -18,6 +18,8 @@ describe('isJsoncFile', () => {
     'tsconfig.json', 'a/tsconfig.json', 'TSConfig.JSON', 'tsconfig.base.json', 'tsconfig.build-esm.json', 'jsconfig.json',
     '.vscode/settings.json', 'x/.vscode/launch.json', 'devcontainer.json', '.devcontainer.json', '.devcontainer/devcontainer.json', '.devcontainer/base.json',
     'deno.json', 'biome.json', '.eslintrc.json', 'tslint.json',
+    // T-G6: API Extractor writes tsdoc-metadata.json with a comment on top, and reads its configs with comments.
+    'dist/tsdoc-metadata.json', 'tsdoc.json', 'api-extractor.json', 'config/api-extractor.base.json',
   ])('%s is read with comments', (p) => {
     expect(isJsoncFile(p)).toBe(true);
   });
@@ -25,6 +27,7 @@ describe('isJsoncFile', () => {
   it.each([
     'package.json', 'config.json', 'notatsconfig.json', 'tsconfig.json.bak', 'tsconfig.yaml', 'a/vscode/settings.json',
     '.vscode/settings.json/x.txt', 'mytsconfig.json', 'server.json', '.claude/settings.json', 'tsconfig..json', '.vscode/sub/settings.json',
+    'my-tsdoc-metadata.json', 'tsdoc-metadata.json.bak', 'api-extractor.yaml',
   ])('%s stays strict', (p) => {
     expect(isJsoncFile(p)).toBe(false);
   });

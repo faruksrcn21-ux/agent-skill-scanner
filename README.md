@@ -250,10 +250,10 @@ malware.
 
 | Group                               | Packages | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` |
 | ----------------------------------- | -------: | ------: | -------: | -----------: | ------------: |
-| Popular npm packages                | 200      | 5.5%    | 28.5%    | 6.0%         | 60.0%         |
+| Popular npm packages                | 200      | 5.5%    | 29.5%    | 4.0%         | 61.0%         |
 | Popular PyPI packages               | 200      | 15.0%   | 37.0%    | 8.5%         | 39.5%         |
 | MCP servers from the official registry | 200   | 12.5%   | 51.0%    | 2.0%         | 34.5%         |
-| Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.7%         | 87.3%         |
+| Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.0%         | 88.0%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
 (49.0% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 54.5% of malicious
@@ -389,6 +389,24 @@ third-party tools carry, such as Claude or Codex, are left out.
 
 On the malware sample, 36 AI skills moved from `REVIEW` to `BLOCK` and one is caught for the first time:
 blocked AI skills went from 30.7% to 49.0%. On legitimate packages it never fired (1,926: the second and fourth samples, vendor skills and earlier blocks).
+
+#### Fewer `INCOMPLETE` results
+
+Some legitimate files did not parse, which made the whole package `INCOMPLETE`:
+
+- Code templates that a skill gives the agent to fill in (`interface {{StoreName}}State`, `class {{Name}}Router`).
+  When such a file does not parse as written, it is read again with each placeholder replaced by a name of the
+  same length, one name per placeholder; the filled code must parse in full, or the parse error stands.
+- `tsdoc-metadata.json`, which API Extractor writes into packages with a comment on top, and its `tsdoc.json` and
+  `api-extractor.json` configs: read as JSON with comments, like `tsconfig.json`.
+- `export = function f(): T;` in declaration files (`.d.cts`), which some build tools write and no parser reads:
+  in a declaration file only, it is read as `export declare function`.
+
+On 1,926 legitimate packages, 9 went from `INCOMPLETE` to a verdict (Firebase and Azure packages,
+`@jridgewell/trace-mapping`, four Microsoft skills); no other verdict changed, and none in the malware sample.
+What remains `INCOMPLETE` is mostly by design: files over the size limit (native binaries such as esbuild's,
+large bundles and source maps), releases with no pure-Python wheel and no source package, and files that are
+broken as published.
 
 What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 

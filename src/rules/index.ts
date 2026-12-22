@@ -20,7 +20,7 @@ import { scanInstallers } from './text/installer.ts';
 import { scanCollectors } from './text/collectors.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
-import { blankTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
+import { blankTemplates, fillTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
 import { scanShell } from './text/shell.ts';
 import { scanUnicode } from './text/unicode.ts';
 
@@ -63,8 +63,21 @@ function addEvidence(ctx: Context, path: string, caps: readonly CapEvidence[], l
 /** Line numbers inside extracted notebook cells do not match the file; only the excerpt is kept. */
 const withoutLines = (hits: readonly Hit[]): Hit[] => hits.map((h) => (h.excerpt === undefined ? { issue: h.issue } : { issue: h.issue, excerpt: h.excerpt }));
 
+/** A recovered parse error: the code was read, but not in full. */
+const PARSE_ERROR: ReadonlySet<string> = new Set(['js.parse-error', 'py.parse-error']);
+
 async function analyzeCode(ctx: Context, path: string, text: string, language: CodeLanguage, lines: boolean): Promise<void> {
-  const result = await ctx.code().analyze(text, path, language);
+  let result = await ctx.code().analyze(text, path, language);
+  // A code template ({{ Name }}, <%= x %>) that a skill gives the agent to fill in does not parse as written: read it
+  // again with its placeholders filled. The filled code must parse in full, or the parse error stands (T-G6).
+  const parseError = (r: typeof result): boolean => r.ok && r.hits.some((h) => PARSE_ERROR.has(h.issue));
+  if (parseError(result)) {
+    const filled = fillTemplates(text);
+    if (filled !== text) {
+      const again = await ctx.code().analyze(filled, path, language);
+      if (again.ok && !parseError(again)) result = again;
+    }
+  }
   if (result.ok) {
     ctx.sink.addHits(lines ? result.hits : withoutLines(result.hits), path);
     addEvidence(ctx, path, result.caps, lines);

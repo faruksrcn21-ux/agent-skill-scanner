@@ -1,11 +1,12 @@
 // T-A4: JSON files that their tools read with comments and trailing commas: tsconfig.json (whose
-// `tsc --init` template is full of comments), editor and dev-container settings, Deno, Biome, ESLint.
+// `tsc --init` template is full of comments), editor and dev-container settings, Deno, Biome, ESLint, and API
+// Extractor (its configs, and the tsdoc-metadata.json it writes into packages with a comment on top).
 // Such a file that fails the strict parse gets one more strict parse after comments and trailing commas
 // are blanked out. Every other JSON file stays strict. Linear scans, no regex backtracking (T-B5).
 
 /** Files read as JSON with comments, by name. Every other `.json` file must be strict JSON. */
 const JSONC_FILE =
-  /(?:^|\/)(?:(?:ts|js)config(?:\.[\w-]{1,64}){0,4}\.json|\.vscode\/[^/]{1,128}\.json|\.?devcontainer\.json|\.devcontainer\/[^/]{1,128}\.json|deno\.json|biome\.json|\.eslintrc\.json|tslint\.json)$/i;
+  /(?:^|\/)(?:(?:ts|js)config(?:\.[\w-]{1,64}){0,4}\.json|\.vscode\/[^/]{1,128}\.json|\.?devcontainer\.json|\.devcontainer\/[^/]{1,128}\.json|deno\.json|biome\.json|\.eslintrc\.json|tslint\.json|tsdoc-metadata\.json|tsdoc\.json|api-extractor(?:\.[\w-]{1,64}){0,4}\.json)$/i;
 
 export const isJsoncFile = (path: string): boolean => JSONC_FILE.test(path);
 

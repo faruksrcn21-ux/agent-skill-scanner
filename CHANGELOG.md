@@ -182,6 +182,11 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Fixed
 
+- Fewer `INCOMPLETE` results on legitimate packages (T-G6). A code template that does not parse as written
+  (`interface {{StoreName}}State`) is read again with each placeholder filled by its own name of the same length,
+  and the filled code must parse in full. `tsdoc-metadata.json`, `tsdoc.json` and `api-extractor*.json` are
+  read as JSON with comments. In declaration files, `export = function f(): T;` is read as `export declare
+  function`. On 1,926 legitimate packages 9 went from `INCOMPLETE` to a verdict; nothing else changed.
 - Secrets of Discord and Slack webhook addresses and Telegram bot tokens are masked in excerpts (T-G5). None of
   the masking patterns knew them, so a package with such an address in its code showed the secret in the
   excerpt of any finding on that line.
