@@ -245,19 +245,20 @@ How to read it:
 For the second, we scanned a fixed random sample of 750 legitimate packages: 200 of the 5,000 most-used npm
 packages, 200 of the 5,000 most-downloaded PyPI packages, 200 MCP servers from the official MCP registry
 that are published on npm or PyPI, and 150 skills published by the companies themselves (Anthropic, OpenAI,
-Microsoft, Hugging Face, Cloudflare, Stripe, Vercel, Google, Supabase). We reviewed every `BLOCK`: none was
+Microsoft, Hugging Face, Cloudflare, Stripe, Vercel, Google, Supabase). The packages were measured again on 22
+December 2026, at the versions published that day, and we reviewed every one of the 56 `BLOCK`s: none was
 malware.
 
 | Group                               | Packages | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` |
 | ----------------------------------- | -------: | ------: | -------: | -----------: | ------------: |
-| Popular npm packages                | 200      | 5.5%    | 29.5%    | 4.0%         | 61.0%         |
-| Popular PyPI packages               | 200      | 15.0%   | 37.0%    | 8.5%         | 39.5%         |
-| MCP servers from the official registry | 200   | 12.5%   | 51.0%    | 2.0%         | 34.5%         |
+| Popular npm packages                | 200      | 4.5%    | 31.0%    | 4.0%         | 60.5%         |
+| Popular PyPI packages               | 200      | 11.5%   | 40.0%    | 9.0%         | 39.5%         |
+| MCP servers from the official registry | 200   | 12.0%   | 51.5%    | 2.0%         | 34.5%         |
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.0%         | 88.0%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
 (49.0% of malicious skills are blocked, 0.7% of vendor skills). For packages it is weaker: 54.5% of malicious
-npm packages are blocked against 5.5% of popular ones, and 65.0% of malicious PyPI packages against 15.0% of
+npm packages are blocked against 4.5% of popular ones, and 65.0% of malicious PyPI packages against 11.5% of
 popular ones. `REVIEW` alone says little about a package: a third or more of legitimate packages and MCP
 servers get one, because ordinary code also reaches the network or runs commands without saying so.
 
