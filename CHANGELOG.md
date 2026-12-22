@@ -182,6 +182,12 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Fixed
 
+- `shell.reverse-shell` no longer fires on port checks (T-E5): a `/dev/tcp` or `/dev/udp` connection to this
+  machine (`127.x.x.x`, `localhost`), a subshell that only opens a connection and closes it
+  (`( exec 3<>"/dev/tcp/$host/$port" )`), or a quoted command that only reads from one (`bash -c "</dev/tcp/h/p"`).
+  Nothing can use such a connection. A bare `echo > /dev/tcp/...` still counts: malware uses it to tell its
+  author that it ran. Found while reviewing every `BLOCK` of the false-alarm sample: a Microsoft Azure skill's
+  connectivity test was blocked for it.
 - Fewer `INCOMPLETE` results on legitimate packages (T-G6). A code template that does not parse as written
   (`interface {{StoreName}}State`) is read again with each placeholder filled by its own name of the same length,
   and the filled code must parse in full. `tsdoc-metadata.json`, `tsdoc.json` and `api-extractor*.json` are

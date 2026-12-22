@@ -131,7 +131,17 @@ interface Rule {
    * flag to match right where the first match ends.
    */
   readonly then?: RegExp;
+  /** If set, parts of the command that never count for this rule; they are blanked before matching. */
+  readonly skip?: RegExp;
 }
+
+/**
+ * A port check, not a reverse shell (T-E5): a subshell that only opens the connection and closes it on exit
+ * (`( exec 3<>"/dev/tcp/$host/$port" )`), or a quoted command that is only a read from it (`bash -c "</dev/tcp/h/p"`).
+ * Nothing can use such a connection. A bare echo into such a path still counts: it tells a host the code ran.
+ */
+const PORT_CHECK =
+  /\(\s{0,5}exec\s{1,5}\d{1,2}\s{0,3}<>\s{0,3}["']?\/dev\/(?:tcp|udp)\/[^)\s"']{1,300}["']?\s{0,5}\)|["']\s{0,3}<\s{0,3}\/dev\/(?:tcp|udp)\/[^\s"']{1,300}\s{0,3}["']/g;
 
 const RULES: readonly Rule[] = [
   { issue: 'shell.download-pipe-exec', first: DOWNLOAD_WITH_TARGET, then: PIPE_TO_CODE_RUNNER },
@@ -146,7 +156,8 @@ const RULES: readonly Rule[] = [
     first: /\b(?:powershell|pwsh)(?:\.exe)?\b/,
     then: /\s-(?:e|ec|en|enc|enco|encod|encode|encoded|encodedcommand)\s{1,5}[a-z0-9+/=]{20}/g,
   },
-  { issue: 'shell.reverse-shell', first: /\/dev\/(?:tcp|udp)\// },
+  // A connection to this machine (127.x.x.x, localhost) is a port check, not a shell handed to someone else.
+  { issue: 'shell.reverse-shell', first: /\/dev\/(?:tcp|udp)\/(?!(?:127\.\d{1,3}\.\d{1,3}\.\d{1,3}|localhost)\/)/, skip: PORT_CHECK },
   { issue: 'shell.reverse-shell', first: /\b(?:nc|ncat|netcat)\b/, then: /\s-[ec]\s{1,5}\S/g },
   {
     issue: 'shell.secret-exfiltration',
@@ -183,7 +194,8 @@ const SEPARATOR = /;|&&|\|\|/;
 const CHUNK = 20_000;
 const OVERLAP = 1_000;
 
-function matches(rule: Rule, command: string): boolean {
+function matches(rule: Rule, text: string): boolean {
+  const command = rule.skip === undefined ? text : text.replace(rule.skip, (s) => ' '.repeat(s.length));
   const first = rule.first.exec(command);
   if (first === null) return false;
   if (rule.then === undefined) return true;
