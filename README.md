@@ -552,8 +552,8 @@ The Datadog skills that still showed no findings were read again. These rules ca
 They catch 15 more of the 202 skills (71.3% to 78.7%), but they were written by looking at exactly these skills. On
 3,719 skills of MaliciousSkillBench they caught only 6 more, so expect little from them on skills nobody has seen. The
 unseen half was not measured again. Of 1,936 ordinary skills, 0.6 points more get a review (7.7% to 8.3%), mostly
-scraping tools that do advertise getting past bot checks. On 1,547 legitimate packages and vendor skills no verdict
-changed; six packages that already had findings get one more. The npm and PyPI rows of the malware table were not
+scraping tools that do advertise getting past bot checks. On 1,552 legitimate packages and vendor skills no verdict
+changed; eight that were already flagged get one more finding. The npm and PyPI rows of the malware table were not
 measured again.
 
 #### Fewer false alarms from `eval`

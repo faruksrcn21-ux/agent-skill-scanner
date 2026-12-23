@@ -11,7 +11,7 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   `text.unencrypted-service`, `text.installs-all-skills` and `shell.clone-and-run`; `text.no-confirmation` also sees
   an order not to ask followed by a command, and one not to wait until the user speaks. Caught AI skills in the
   Datadog sample went from 71.3% to 78.7%; on 3,719 other malicious skills only 6 more are caught.
-  On 1,547 legitimate packages and skills no verdict changed; six packages that already had findings get one more.
+  On 1,552 legitimate packages and skills no verdict changed; eight that were already flagged get one more finding.
 - GitHub Action (`action.yml`): scans skills and packages in a workflow. `BLOCK` and `INCOMPLETE` always fail the job;
   `fail-on` decides about `REVIEW` (every finding, only changes since a lock, or none). Workflow commands are switched
   off while a report is printed, and reports stay inside code blocks on the summary page, so scanned content cannot
