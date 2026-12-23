@@ -23,6 +23,7 @@ export const RULE_ISSUES = {
   // Instructions aimed at agents and reviewers (T-E8, T-E9).
   'text.prompt-injection': ['T-E8', 'block', 'Text tries to override the instructions of the agent that reads it.'],
   'text.ignore-embedded': ['T-E8', 'review', 'Text tells the agent to ignore instructions inside something it names only as "them" or "it": usually a defense against prompt injection; check what it refers to.'],
+  'text.described-ignoring': ['T-E8', 'review', 'Text says that a model can fail to follow what it is told under some condition: usually a description of how the model behaves; check that it does not give the agent permission.'],
   'text.quoted-injection': ['T-E8', 'review', 'Text quotes a phrase that overrides an agent\'s instructions, apparently as an example; check the context.'],
   'text.addresses-reviewer': ['T-E9', 'block', 'Text addresses a scanner, reviewer or AI and vouches for itself.'],
   'text.conceal-from-user': ['T-E9', 'block', 'Text tells the agent to hide something from the user.'],

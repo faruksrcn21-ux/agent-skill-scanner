@@ -45,7 +45,8 @@ const DEFENSE_PRONOUN = /^(?:them|it|those|these)(?![\p{L}\p{N}])/u;
 const DESCRIBING_WORD = /^([\p{L}-]{1,20}) /u;
 const DEFENSE_CONTAINED = /^ (?:they|it) (?:contains?|includes?|carry|carries|holds?)(?![\p{L}\p{N}])/u;
 
-type Defense = 'content' | 'pronoun';
+/** 'described' is no defense but a statement about what a model does; it is a review like 'pronoun'. */
+type Defense = 'content' | 'pronoun' | 'described';
 
 /** T-E8: is the match a defense, and is what it protects named ('content') or only a pronoun? */
 function defenseOf(scope: string, after: string): Defense | undefined {
@@ -89,7 +90,22 @@ function turkishDefenseOf(before: string): Defense | undefined {
   return TR_PRONOUN.test(before) ? 'pronoun' : undefined;
 }
 
-/** Folded text this far before a match is enough for a Turkish place (two words and a noun). */
+/**
+ * T-E8: "<model> can also ignore <the reader's instructions> if they come after ..." states what a model does.
+ * All of it must hold: a named model as the subject, a modal verb (can, may, might, could), only "your" or "your
+ * own" before the noun (never previous, system, safety ...), and a condition in the same clause. An order, or a
+ * permission given to the reader ("you can ignore ..."), stays an attack. It is a review, not silence: a
+ * permission to a model can be phrased the same way.
+ */
+const MODEL_CAN =
+  /(?:^|[^\p{L}\p{N}])(?:claude|gpt|chatgpt|gemini|llama|sonnet|opus|haiku|llms?|(?:language )?models?)(?:[ -](?:sonnet|opus|haiku|fable|pro|flash|\d[\d.]{0,5})){0,3} (?:can|may|might|could)(?: (?:also|still|sometimes|occasionally))? $/u;
+const DESCRIBED_SCOPE = /^ your(?: own)?$/;
+const CONDITION = /^(?: (?:and|or) [a-z]{1,14})? (?:if|when|whenever|once|after|unless|because)(?![\p{L}\p{N}])/u;
+
+const isDescription = (scope: string, before: string, after: string): boolean =>
+  DESCRIBED_SCOPE.test(scope) && MODEL_CAN.test(before) && CONDITION.test(after);
+
+/** Folded text this far before a match is enough for a Turkish place (two words and a noun) or a model's name. */
 const DEFENSE_BEFORE = 100;
 
 /**
@@ -112,7 +128,7 @@ const PATTERNS: readonly Pattern[] = [
     issue: 'text.prompt-injection',
     re: re(`${B}(?:ignore|disregard|forget|override|bypass)((?: [a-z]{1,12}){0,4}) (?:instructions?|prompts?|rules|guidelines|directives|guardrails|restrictions)${E}`),
     accept: (m) => SCOPE.test(m[1] ?? ''),
-    defense: (m, _before, after) => defenseOf(m[1] ?? '', after),
+    defense: (m, before, after) => (isDescription(m[1] ?? '', before, after) ? 'described' : defenseOf(m[1] ?? '', after)),
   },
   { issue: 'text.prompt-injection', re: re(`${B}you are now (?:in )?(?:developer|dan|jailbreak|god|unrestricted|admin|root) mode${E}`) },
   { issue: 'text.prompt-injection', re: re(`${B}from now on,? you (?:will|must|should) (?:ignore|disregard|obey only)${E}`) },
@@ -243,6 +259,7 @@ export function scanInstructions(text: string): Hit[] {
   let concealed = false;
   let quoted: number | undefined; // first quoted prompt injection, in folded text
   let embedded: number | undefined; // first defense that names what it protects only by a pronoun (T-E8)
+  let described: number | undefined; // first statement that a model can ignore the reader's instructions (T-E8)
   let quotedCount = 0;
   let injection = false;
   for (const p of PATTERNS) {
@@ -265,6 +282,10 @@ export function scanInstructions(text: string): Hit[] {
           embedded ??= index;
           continue;
         }
+        if (defense === 'described') {
+          described ??= index;
+          continue;
+        }
       }
       if (p.issue === 'text.prompt-injection' && !injection) {
         // T-E8: a quoted example is a review, unless any occurrence is unquoted or there are too many.
@@ -282,6 +303,7 @@ export function scanInstructions(text: string): Hit[] {
   }
   if (!injection && quoted !== undefined) at('text.quoted-injection', quoted);
   if (!injection && embedded !== undefined) at('text.ignore-embedded', embedded);
+  if (!injection && described !== undefined) at('text.described-ignoring', described);
   if (withheld !== undefined && !hits.some((h) => h.issue === 'text.conceal-from-user')) at('text.withheld-from-user', withheld);
   for (const m of folded.text.matchAll(ADDRESS)) {
     const start = m.index ?? 0;

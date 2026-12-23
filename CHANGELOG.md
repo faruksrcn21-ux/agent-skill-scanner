@@ -204,6 +204,10 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Fixed
 
+- Documentation that says a named model "can ignore your own instructions if ..." no longer blocks (T-E8). It is
+  `text.described-ignoring` (review), and only with a model as the subject, can, may, might or could, nothing but
+  "your" or "your own" before the noun, and a condition right after it. Orders, permissions to the reader, and
+  previous, system or safety instructions still block. It blocked Anthropic's `claude-api` skill.
 - Fewer false alarms from `eval` (T-E2). `compile(..., flags=ast.PyCF_ONLY_AST)` builds a syntax tree and is no
   finding; `eval(repr(x))` and `eval` with no builtins (`{"__builtins__": {}}`) of code from a file or another
   module are a review, unless the code is fetched or goes through a decoder, a deserializer or `chr()`; the
