@@ -58,7 +58,7 @@ export default defineConfig(
     languageOptions: { globals: { URL: 'readonly' } },
   },
   {
-    files: ['src/core/**/*.ts', 'src/rules/**/*.ts', 'src/report/**/*.ts', 'src/lock/**/*.ts', 'src/cli/**/*.ts'],
+    files: ['src/core/**/*.ts', 'src/rules/**/*.ts', 'src/report/**/*.ts', 'src/lock/**/*.ts', 'src/cli/**/*.ts', 'action/run.ts'],
     rules: {
       'no-restricted-imports': ['error', { paths: [...forbiddenModules, ...networkModules] }],
       'no-restricted-globals': ['error', ...networkGlobals],

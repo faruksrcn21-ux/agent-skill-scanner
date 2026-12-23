@@ -1,0 +1,33 @@
+name: agent-skill-scanner
+description: Checks AI agent skills and MCP servers for malicious behavior without running them, and shows what changed since you approved them.
+author: faruksrcn21-ux
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: What to scan, one per line. A folder, an archive, a file, or npm:<name>@<version> / pypi:<name>==<version> (needs online).
+    required: true
+  lock:
+    description: A lock made with --lock when you approved the package. Every file that changed since is reported. Only with a single path.
+    default: ''
+  fail-on:
+    description: >-
+      review: fail on every finding. change: fail on what changed or is new since the lock. block: fail only on high-severity findings.
+      BLOCK and INCOMPLETE always fail.
+    default: review
+  online:
+    description: Allow downloading npm and pypi targets (true or false).
+    default: 'false'
+  osv:
+    description: Look up the package and its dependencies in OSV; sends their names and versions to api.osv.dev (true or false).
+    default: 'false'
+
+outputs:
+  verdict:
+    description: 'The most severe verdict: NO_FINDINGS, REVIEW, INCOMPLETE or BLOCK.'
+
+runs:
+  using: node24
+  main: action/main.ts

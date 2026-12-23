@@ -134,7 +134,7 @@ Bütün önlemler bu altı kuraldan türer. Bir kararda tereddüt edilirse bunla
 | T-G1 | Rapordaki alıntının, raporu okuyan agent'ı kandırması | Şüpheli alıntılar kısaltılır (ör. 60 karakter), `untrusted_excerpt` alanında ayrı tutulur ve "güvenilmeyen içerik" diye etiketlenir | v0.1 |
 | T-G2 | **ANSI kaçış dizileri**: kötü dosya terminalde bulguları gizler ya da sahte "CLEAN" yazar | Tüm kontrol karakterleri (ANSI, `\r`, bidi) çıktıdan önce temizlenir ya da görünür hale getirilir (`\x1b` → `␛`) | v0.1 |
 | T-G3 | HTML raporunda XSS | Her şey escape edilir; katı CSP; harici kaynak yüklenmez | v0.3 |
-| T-G4 | GitHub PR yorumunda markdown injection (izleme pikseli resimler, sahte linkler) | Alıntılar kod bloğu içinde; resim ve link sözdizimi etkisizleştirilir | v0.3 |
+| T-G4 | GitHub PR yorumunda markdown injection (izleme pikseli resimler, sahte linkler) | Alıntılar kod bloğu içinde; resim ve link sözdizimi etkisizleştirilir. GitHub Action özet sayfasında raporu, içindeki en uzun ters tırnak dizisinden uzun bir çitle kapatılan kod bloğuna koyar; günlükte rapor basılırken iş akışı komutları (`::`, `##[`) rastgele bir anahtarla kapatılır. PR yorumu yazmaz | v0.3 |
 | T-G5 | Bulunan sırların rapora sızması | Bulunan sırlar maskelenir (`sk-ab…` + uzunluk) | v0.1 |
 | T-G6 | İç hatada "temiz" dönmesi | İlke 2: her yakalanmamış hata → `INCOMPLETE`, çıkış kodu 3. Testlerle zorunlu kılınır. Ayrıştırıcı gerçek kodda olan sözdizimini okumalı: dekoratörler (TypeScript'in ve standart olanı; biri temiz okumazsa diğeri denenir, yalnızca temiz okursa kullanılır) ve `accessor`. Bildirim dosyasında (.d.ts) iki kez tanımlanan ad, değer verilen sabit ve gövdeli metot ayrıştırma hatası sayılmaz; başka her yerde sayılır. İlk okuması hatalı dosya, import/export yoksa betik (Node CommonJS'i gevşek betik olarak çalıştırır) ve JavaScript ise Flow ile de okunur; başka okuma yalnızca temiz okursa kullanılır, motorun reddettiği dosya `INCOMPLETE` kalır | v0.1 |
 
@@ -217,6 +217,6 @@ Bu kutuların hepsi işaretlenmeden v0.1 yayınlanmaz.
 - [x] Kilit dosyası ve diff modu (T-E12) — src/lock/index.ts, test/lock/lock.test.ts, test/cli/lock.test.ts
 - [~] Bağımlılıklar (T-E13): kurulum script'leri, registry dışı kaynaklar ve sınırsız sürümler package.json ve requirements*.txt için var (src/rules/deps.ts); OSV'de bilinen kötü paketler `--osv` ile (src/rules/coordinates.ts, src/fetch/osv.ts; kilit dosyası ve sabit sürümler kesin, aralıklar yalnızca paketin tüm sürümleri kötüyse); pyproject.toml bağımlılıkları ve setup.py kancaları yok
 - [ ] İsim taklidi (T-E14)
-- [ ] HTML raporu ve PR yorumu güvenliği (T-G3, T-G4)
+- [~] HTML raporu ve PR yorumu güvenliği (T-G3, T-G4): GitHub Action'ın günlüğü ve özet sayfası için var (action/run.ts, test/action/action.test.ts); HTML raporu ve PR yorumu özelliği henüz yok
 - [ ] İmzalı sürümler (T-H3)
 

@@ -6,6 +6,10 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- GitHub Action (`action.yml`): scans skills and packages in a workflow. `BLOCK` and `INCOMPLETE` always fail the job;
+  `fail-on` decides about `REVIEW` (every finding, only changes since a lock, or none). Workflow commands are switched
+  off while a report is printed, and reports stay inside code blocks on the summary page, so scanned content cannot
+  give the runner commands or place links and images (T-G2, T-G4).
 - Watching an approved package for changes (T-E12). `--lock` prints a lock (a hash of every file and finding) and
   `--diff <lock>` compares a later version with it. Every changed, added or removed file is a review
   (`lock.file-changed`, `lock.file-added`, `lock.file-removed`), and findings that were not there before are marked

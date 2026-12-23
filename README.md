@@ -165,6 +165,58 @@ Changes:  1 changed, 1 added, 0 removed since the lock; 0 new findings
 - It notices a change only when you scan again, and only in the package's own files: not in dependencies, nor in what
   a remote MCP server answers.
 
+### GitHub Action
+
+Checks the skills in a repository on every pull request, without installing anything:
+
+```yaml
+name: skills
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: faruksrcn21-ux/agent-skill-scanner@FULL_COMMIT_SHA
+        with:
+          path: |
+            skills/weather
+            skills/notes
+```
+
+Replace `FULL_COMMIT_SHA` with a [commit of this repository](https://github.com/faruksrcn21-ux/agent-skill-scanner/commits/main),
+so that nobody can change what runs in your workflow. The action is not part of a release yet.
+
+| Input     | Default  | Meaning                                                                                     |
+| --------- | -------- | ------------------------------------------------------------------------------------------- |
+| `path`    |          | What to scan, one per line: folders, archives, files, or `npm:` / `pypi:` packages          |
+| `lock`    |          | A lock of the approved package (see above); only with a single path                         |
+| `fail-on` | `review` | `review`: every finding fails the job; `change`: only what changed or is new since the lock; `block`: only high-severity findings |
+| `online`  | `false`  | Allow downloading `npm:` and `pypi:` targets                                                |
+| `osv`     | `false`  | Look up the package and its dependencies in OSV                                             |
+
+`BLOCK` and `INCOMPLETE` fail the job with every setting. The output `verdict` holds the most severe verdict, and the
+report is in the log and on the summary page of the run.
+
+To be told only when an approved skill changes, commit its lock and use `fail-on: change`:
+
+```yaml
+        with:
+          path: skills/weather
+          lock: locks/weather.lock.json
+          fail-on: change
+```
+
+Whoever changes the skill can change the lock in the same pull request, so review a changed lock like an approval. If
+you make locks on Windows, add `skills/** -text` to `.gitattributes`: otherwise Git changes line endings, and the
+runner sees every text file as changed.
+
+The action installs the scanner's own three dependencies from npm (versions and hashes fixed in
+`package-lock.json`, no install scripts). It runs on the Node.js that GitHub ships for actions and does not touch the
+one your project uses; it needs `npm` on the runner, which GitHub's own runners have.
+
 ### Exit codes
 
 | Code | Verdict       | Meaning                                                            |
