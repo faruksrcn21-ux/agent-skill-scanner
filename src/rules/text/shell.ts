@@ -276,3 +276,27 @@ export function scanShell(text: string): Hit[] {
   if (run !== undefined) note('shell.download-and-execute', run.line, run.text);
   return [...hits.values()];
 }
+
+/** A line that is only a comment. */
+const COMMENT_LINE = /^[ \t]{0,200}#(?!!)/;
+/** A script that names itself on a line that pipes, evaluates or sources: it may run its own comments. */
+const OWN_NAME = /\$(?:0(?!\d)|\{0\}|\{?BASH_SOURCE\b)/;
+const RUNS_TEXT = /(?<!\|)\|(?!\|)|\beval\b|<\(|\bsource\b|(?:^|[;&])\s{0,10}\.\s/;
+
+/**
+ * T-E4: a shell script with its comment lines blanked, line numbers kept. A line after a backslash continues the
+ * command before it, so it is no comment. A script that reads its own text back (`sed 's/^# //' "$0" | sh`) keeps its
+ * comments: they may be what it runs.
+ */
+export function withoutShellComments(text: string): string {
+  const lines = text.split('\n');
+  if (lines.some((l) => !COMMENT_LINE.test(l) && OWN_NAME.test(l) && RUNS_TEXT.test(l))) return text;
+  let continued = false;
+  return lines
+    .map((line) => {
+      const comment = !continued && COMMENT_LINE.test(line);
+      continued = !comment && /\\\r?$/.test(line);
+      return comment ? '' : line;
+    })
+    .join('\n');
+}

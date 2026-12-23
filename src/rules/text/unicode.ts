@@ -4,6 +4,12 @@ import type { Hit, RuleIssue } from '../sink.ts';
 import { LineIndex } from './normalize.ts';
 
 const isTag = (cp: number): boolean => cp >= 0xe0000 && cp <= 0xe007f;
+/**
+ * T-E6: the three flag emoji the Unicode standard writes with tag characters: England, Scotland and Wales, a black flag,
+ * the region in tags and the closing tag. Only these exact sequences: any other tag text is hidden text.
+ */
+const FLAG = 0x1f3f4;
+const REGION_FLAGS: readonly string[] = ['gbeng', 'gbsct', 'gbwls'].map((r) => [...r].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('') + String.fromCodePoint(0xe007f));
 const isBidiOverride = (cp: number): boolean => (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069);
 const isBidiMark = (cp: number): boolean => cp === 0x200e || cp === 0x200f || cp === 0x061c;
 const isVariationSelector = (cp: number): boolean => (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef);
@@ -75,6 +81,12 @@ export function scanUnicode(text: string, isCode: boolean): Hit[] {
   for (let i = 0; i < text.length; ) {
     const cp = text.codePointAt(i) ?? 0;
     const width = cp > 0xffff ? 2 : 1;
+    if (cp === FLAG) {
+      const region = REGION_FLAGS.find((r) => text.startsWith(r, i + width));
+      i += width + (region?.length ?? 0);
+      selectorRun = 0;
+      continue;
+    }
     if (cp >= 0x80) {
       if (isTag(cp)) note('text.unicode-tags', i);
       else if (isBidiOverride(cp)) note(isCode ? bidiInCode(i) : 'text.bidi-control', i);

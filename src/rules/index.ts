@@ -23,7 +23,7 @@ import { scanCollectors } from './text/collectors.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
 import { blankTemplates, fillTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
-import { scanShell } from './text/shell.ts';
+import { scanShell, withoutShellComments } from './text/shell.ts';
 import { scanSystem } from './text/system.ts';
 import { scanUnicode } from './text/unicode.ts';
 
@@ -179,7 +179,9 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // T-E4: commands in any text file, not only scripts: agents run what they read in docs too. In
   // documentation they are a review: install guides show such commands to people.
   const docs = isDocumentation(path, kind);
-  sink.addHits(scanShell(text), path, 0, docs ? 'docs' : undefined);
+  // T-E4: a comment of a shell script never runs. What only comments hold is a review; the rest is judged first.
+  if (kind === 'shell' && !docs) sink.addHits(scanShell(withoutShellComments(text)), path);
+  sink.addHits(scanShell(text), path, 0, docs ? 'docs' : kind === 'shell' ? 'comment' : undefined);
   // T-E4, T-E5, T-E13: documentation names these addresses and commands to explain them, so there only what blocks is kept, as a review.
   sink.addHits(docs ? scanSystem(text).filter((h) => RULE_ISSUES[h.issue][1] === 'block') : scanSystem(text), path, 0, docs ? 'docs' : undefined);
   // T-E4: programs fetched and run by hand. Prose only: code that opens a protected archive, as zip libraries do,

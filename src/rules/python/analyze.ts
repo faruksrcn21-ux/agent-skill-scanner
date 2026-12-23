@@ -377,6 +377,8 @@ class Analysis {
   /** Operands of a '+' or '/': only the whole expression is checked as a path. */
   private readonly pathOperands = new Set<PyNode>();
   private readonly partials = new Map<PyNode, string>();
+  /** T-E1: globals()["eval"] = x sets an attribute of the module, under a name written out: it reaches no builtin. */
+  private readonly stored = new Set<PyNode>();
   private dynamicExec: PyNode | undefined;
   /** T-E5: a module loaded by a name not fixed in the file; runs downloaded code only if the file writes files. */
   private dynamicLoad: PyNode | undefined;
@@ -855,6 +857,7 @@ class Analysis {
     switch (n.type) {
       case 'assignment':
       case 'augmented_assignment':
+        if (n.type === 'assignment' && field(n, 'left')?.type === 'subscript' && field(field(n, 'left'), 'subscript')?.type === 'string') this.stored.add(field(n, 'left') as PyNode);
         bindTarget(field(n, 'left'), field(n, 'right'));
         break;
       case 'named_expression':
@@ -1130,7 +1133,7 @@ class Analysis {
       case 'attribute':
       case 'subscript': {
         const ref = this.resolve(n);
-        if (ref?.obfuscated === true && isSensitive(ref)) this.hit('py.obfuscated-name', n);
+        if (ref?.obfuscated === true && isSensitive(ref) && !this.stored.has(n)) this.hit('py.obfuscated-name', n);
         // T-E1: s[::-1] decodes without a call.
         const c = n.type === 'subscript' ? this.value(n) : undefined;
         if (c?.decoded === true && typeof c.v === 'string') this.out.payload(c.v, n.line);

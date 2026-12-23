@@ -354,13 +354,14 @@ that are published on npm or PyPI, and 150 skills published by the companies the
 Microsoft, Hugging Face, Cloudflare, Stripe, Vercel, Google, Supabase). The packages were measured again on 22
 December 2026, at the versions published that day, and we reviewed every one of the 56 `BLOCK`s: none was
 malware. The table includes the host-probe and `eval` changes described at the end: two PyPI packages went
-from `BLOCK` to `REVIEW` and one MCP server from `REVIEW` to `BLOCK`.
+from `BLOCK` to `REVIEW` and one MCP server from `REVIEW` to `BLOCK`. The MCP server row is from 24 December, after
+[Fewer false alarms on MCP servers](#fewer-false-alarms-on-mcp-servers); it was 12.5% `BLOCK` before.
 
 | Group                               | Packages | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` |
 | ----------------------------------- | -------: | ------: | -------: | -----------: | ------------: |
 | Popular npm packages                | 200      | 4.5%    | 31.0%    | 4.0%         | 60.5%         |
 | Popular PyPI packages               | 200      | 10.5%   | 41.0%    | 9.0%         | 39.5%         |
-| MCP servers from the official registry | 200   | 12.5%   | 51.0%    | 2.0%         | 34.5%         |
+| MCP servers from the official registry | 200   | 10.5%   | 52.5%    | 2.5%         | 34.5%         |
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.0%         | 88.0%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
@@ -594,6 +595,36 @@ No verdict changed on the 957 malware samples. Of the 121 legitimate packages in
 five moved from `BLOCK` to `REVIEW` (pint, griffelib in two versions, tibs and `@redocly/ajv`). Most of the
 rest generate code on purpose (numba, mpmath, msgpackr), run a script the user names (command-line tools) or
 run code another package returns, and still block.
+
+#### Fewer false alarms on MCP servers
+
+We read the code behind the 52 `BLOCK`s of 400 legitimate MCP servers (the second and fourth samples). Many block for
+something they really do without saying so: they change an agent's settings, or download their own program and make it
+executable. Those stay. The rest were misreadings, now fixed, each with tests that the malicious shape still blocks:
+
+- Code generators: the keys of an object (`{ kind: p }`) were taken for unknown variables, so code built through an
+  object counted as foreign. `Map`, `Set` and `Object.create` are now followed too.
+- The code zod generates for its parsers, in its two exact shapes, is `js.eval-codegen`, a review, like ajv's. Many
+  MCP servers bundle zod.
+- A module loaded by a name fixed in the same block (`const name = 'ws'; import(name)`) is known. A computed name does
+  not count as running a download when every file the code writes holds text fixed in the code.
+- `chmod 0o700` on a folder made with `mkdtemp`, a worker whose source stands in the file, `globals()["eval"] = x`,
+  and the flag emoji of England, Scotland and Wales, which are written with hidden tag characters.
+- `Deno.env.toObject()` is treated like `process.env`: it counts when it is sent or printed, not when settings are read.
+- A credential path in the message of an `Error`, and a command in a comment line of a shell script, are reviews. A
+  script that reads its own text back keeps the block.
+
+Writing the tests showed a gap in the other direction: downloaded or decoded code collected in an array or map and
+then run (`parts.push(await r.text()); eval(parts.join(''))`) was only a review. It now blocks.
+
+| MCP servers, same downloads before and after | Servers | `BLOCK` before | `BLOCK` after |
+| -------------------------------------------- | ------: | -------------: | ------------: |
+| The two samples we read                      | 400     | 13.0%          | 10.0%         |
+| A new random sample, not read before         | 300     | 10.7%          | 9.3%          |
+
+The new sample is the fair number; one of its four fixes (zod) came from reading what still blocked in it. Nothing changed
+on the 950 other legitimate packages and skills of the two samples. No verdict changed on the 755 npm and PyPI malware
+samples, the 202 AI skills, or 3,719 malicious skills of MaliciousSkillBench.
 
 #### Fewer `INCOMPLETE` results
 

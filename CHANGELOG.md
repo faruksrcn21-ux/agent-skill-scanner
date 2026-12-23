@@ -12,6 +12,17 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   is looked up. Five more samples of the malware table are caught (npm 90.8% to 91.0%, PyPI 91.7% to 93.0%). On 1,530
   legitimate packages and skills it fired once and changed no verdict.
 
+### Changed
+
+- Fewer false alarms on legitimate MCP servers (T-E1, T-E2, T-E4, T-E5, T-E6, T-E15): `BLOCK` fell from 10.7% to 9.3% of
+  300 servers never read before, and from 13.0% to 10.0% of the 400 we studied. No verdict changed on 4,676 malicious
+  samples. The README lists each fix: code generators (zod among them), modules loaded by a fixed name, private temporary
+  folders, `Deno.env.toObject()`, error messages, comments in shell scripts and flag emoji.
+
+### Fixed
+
+- Downloaded or decoded code collected in an array, map or set and then run now blocks; it was a review (T-E2, T-E5).
+
 ## 0.3.0 — 2026-12-23
 
 ### Added

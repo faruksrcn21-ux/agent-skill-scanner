@@ -222,11 +222,20 @@ const KNOWN_WRAPPERS: readonly KnownWrapper[] = [
   { params: [], before: '"use strict"; return (', after: ').constructor;', list: 'variable' },
 ];
 const MAX_PURE_NODES = 300;
+/** Loads whose name is looked up in the blocks around them, per file; each walks the tree once (T-B5). */
+const MAX_LOCAL_LOADS = 40;
+/** Errors of the language: their argument is a message, nothing opens it (T-E15). */
+const BUILTIN_ERRORS: ReadonlySet<string> = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError']);
+const FS_MKDTEMP: ReadonlySet<string> = new Set(['mkdtemp', 'mkdtempSync']);
 const PATH_JOINS: ReadonlySet<string> = new Set(['join', 'resolve', 'posix.join', 'posix.resolve', 'win32.join', 'win32.resolve']);
 /** Joined path pieces are cut here; longer text is not a path. */
 const PARTIAL_MAX = 4000;
 const FS_WRITE: ReadonlySet<string> = new Set([
   'writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'createWriteStream', 'copyFile', 'copyFileSync',
+]);
+/** Other ways a file gets its content; next to them, text written to the same path proves nothing (T-E5). */
+const FS_OTHER_WRITE: ReadonlySet<string> = new Set([
+  'write', 'writeSync', 'writev', 'writevSync', 'open', 'openSync', 'rename', 'renameSync', 'cp', 'cpSync', 'link', 'linkSync', 'symlink', 'symlinkSync',
 ]);
 const FS_CHMOD: ReadonlySet<string> = new Set(['chmod', 'chmodSync', 'fchmod', 'fchmodSync']);
 const FS_MKDIR: ReadonlySet<string> = new Set(['mkdir', 'mkdirSync']);
@@ -721,8 +730,10 @@ const PASS_GLOBALS: ReadonlySet<string> = new Set([
   'String', 'Number', 'Boolean', 'Array', 'Object', 'Symbol', 'JSON.stringify', 'JSON.parse', 'Object.keys', 'Object.values',
   'Object.entries', 'Object.assign', 'Object.fromEntries', 'Array.from', 'Array.of', 'Array.isArray', 'encodeURIComponent', 'encodeURI',
   'parseInt', 'parseFloat', 'isNaN', 'Buffer.from', 'Buffer.concat', 'Buffer.isBuffer', 'require', 'Reflect.get', 'structuredClone',
-  'Function', 'eval',
+  'Function', 'eval', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Object.create',
 ]);
+/** Methods that put a value into an array, a map or a set: the container then holds it (T-E2). */
+const FILL_METHODS: ReadonlySet<string> = new Set(['push', 'unshift', 'splice', 'set', 'add']);
 const PASS_MODULES_JS: ReadonlySet<string> = new Set(['path', 'node:path', 'url', 'node:url', 'util', 'node:util', 'querystring', 'node:querystring', 'os', 'node:os']);
 const FILE_READS_JS = /^(?:readFileSync|readFile|promises\.readFile)$/;
 /** Methods of strings, arrays, maps, buffers and responses: the receiver (and arguments) are followed. */
@@ -737,7 +748,10 @@ const JS_RUNTIME_VALUES: ReadonlySet<string> = new Set([
   'process', 'globalThis', 'global', 'window', 'self', 'document', 'location', 'navigator', 'module', 'exports', 'require',
   '__dirname', '__filename', 'arguments', 'undefined', 'NaN', 'Infinity', 'JSON', 'Math', 'Object', 'Array', 'String', 'Number',
   'Boolean', 'Symbol', 'Date', 'RegExp', 'Error', 'Promise', 'Reflect', 'Proxy', 'Map', 'Set', 'WeakMap', 'WeakSet', 'Buffer', 'console',
+  'Function', 'BigInt', 'ArrayBuffer', 'DataView', 'Uint8Array', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError',
 ]);
+/** Array.prototype.slice.call(list): a method of the language on its arguments, which are followed. */
+const BUILTIN_METHOD = /^(?:Array|String|Object)\.prototype\.\w{1,30}\.(?:call|apply)$/;
 /** A base64 / hex / url-safe blob: long and without spaces. */
 const BLOB_JS = /^[A-Za-z0-9+/=_-]{64,}$/;
 /** Hits that show the file hides what it runs: then no eval in it is the program's own code. */
@@ -766,10 +780,19 @@ class Analysis {
   private readonly plusOperands = new Set<AstNode>();
   private readonly partials = new Map<AstNode, string>();
   private write = false;
+  /** T-E5: a file written with anything but text fixed in the code; only such a file can hold a download. */
+  private writesData = false;
+  /** T-E5: paths (source text) written with fixed text, and with anything else. */
+  private readonly fixedFiles = new Set<string>();
+  private readonly dataFiles = new Set<string>();
+  private otherWrites = false;
+  private nodes: readonly AstNode[] = [];
+  private localLoads = 0;
   /** T-E15: a call that changes files, by name, on any object (MODIFY_CALL). */
   private modifies = false;
-  /** T-E15: module names in import, export and require: './lib/web/cookies' names a module, not a cookie store. */
-  private readonly specifiers = new Set<AstNode>();
+  /** T-E15: strings that open no path: module names ('./lib/web/cookies') and the messages of errors. */
+  private readonly namedOnly = new Set<AstNode>();
+  private readonly errorTexts: (readonly [string, AstNode])[] = [];
   private dynamicExec: AstNode | undefined;
   /** T-E5: require(x) / import(x) with a name not fixed in the file; runs downloaded code only if a file is written. */
   private dynamicLoad: AstNode | undefined;
@@ -785,6 +808,10 @@ class Analysis {
   private readonly paramArgs = new Map<string, AstNode[]>();
   private readonly evals: { readonly node: AstNode; readonly origin: Origin | undefined }[] = [];
   private originBudget = 0;
+  /** T-E2: what the file puts into arrays, maps and sets, by the name or the property name that holds them. */
+  private readonly filled = new Map<string, AstNode[]>();
+  /** Following what containers were filled with: only a source seen for certain counts, not an unknown one. */
+  private followFilled = false;
   /** Whether the code reached a value known only at run time (a parameter, a property of the runtime). */
   private originOpen = false;
   /** T-E5: executable-mode chmod calls with their target's source text, and folders the code creates. */
@@ -833,7 +860,9 @@ class Analysis {
   }
 
   run(nodes: readonly AstNode[]): void {
+    this.nodes = nodes;
     for (const n of nodes) this.collect(n);
+    for (const [name, message] of this.errorTexts) if (!this.scope.isDeclared(name) && !this.scope.isAssigned(name)) this.markMessage(message);
     for (const n of nodes) this.bindValues(n);
     for (const n of nodes) this.bindArguments(n);
     for (const n of nodes) this.findGates(n);
@@ -850,11 +879,12 @@ class Analysis {
       this.dynamicExec ??= e.node;
     }
     // T-E5: a folder the code creates and makes private (0o700) is not a program made executable.
-    this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target))?.node;
+    // Nor is a script whose whole text the code itself holds: it was read with the file.
+    this.chmodExec = this.chmods.find((c) => !this.madeDirs.has(c.target) && (this.otherWrites || !this.fixedFiles.has(c.target) || this.dataFiles.has(c.target)))?.node;
     // T-E5: reaching the network and running code that is not fixed in the file, or writing a file
     // and making it executable.
     // require(path.join(dir, name)) loads installed code; it runs a download only once one is written to disk.
-    const run = this.dynamicExec ?? (this.write ? (this.dynamicLoad ?? this.chmodExec) : undefined);
+    const run = this.dynamicExec ?? (this.write ? ((this.writesData || this.otherWrites ? this.dynamicLoad : undefined) ?? this.chmodExec) : undefined);
     if (this.network && run !== undefined) this.hit('js.download-and-execute', run);
   }
 
@@ -900,12 +930,12 @@ class Analysis {
       case 'ExportAllDeclaration':
       case 'ExportNamedDeclaration': {
         const source = child(n, 'source');
-        if (source !== undefined) this.specifiers.add(source);
+        if (source !== undefined) this.namedOnly.add(source);
         break;
       }
       case 'ImportDeclaration': {
         const source = child(n, 'source');
-        if (source !== undefined) this.specifiers.add(source);
+        if (source !== undefined) this.namedOnly.add(source);
         const module = text(source, 'value') ?? '';
         for (const s of children(n, 'specifiers')) {
           const local = text(child(s, 'local'), 'name');
@@ -917,6 +947,9 @@ class Analysis {
         }
         break;
       }
+      case 'NewExpression':
+        this.errorMessage(n);
+        break;
       case 'AssignmentExpression':
         for (const name of patternNames(child(n, 'left'))) this.scope.assign(name);
         break;
@@ -938,9 +971,10 @@ class Analysis {
       case 'CallExpression': {
         const reduced = child(child(n, 'callee'), 'object');
         if (text(child(child(n, 'callee'), 'property'), 'name') === 'reduce' && reduced !== undefined && isObjectCall(reduced, 'entries')) this.entryReduces.set(reduced, n);
+        this.errorMessage(n);
         const first = children(n, 'arguments')[0];
         const calleeName = child(n, 'callee')?.type === 'Identifier' ? text(child(n, 'callee'), 'name') : undefined;
-        if (first?.type === 'StringLiteral' && (calleeName === 'require' || child(n, 'callee')?.type === 'Import')) this.specifiers.add(first);
+        if (first?.type === 'StringLiteral' && (calleeName === 'require' || child(n, 'callee')?.type === 'Import')) this.namedOnly.add(first);
         // T-E1: an array changed in place (args.push(x)) holds more than its initializer: it is no constant.
         const callee = child(n, 'callee');
         if (callee?.type === 'MemberExpression' && child(callee, 'object')?.type === 'Identifier' && MUTATING_METHODS.has(text(child(callee, 'property'), 'name') ?? '')) {
@@ -954,6 +988,22 @@ class Analysis {
       default:
         break;
     }
+  }
+
+  /** The pieces of a message put together with + are part of it. */
+  private markMessage(message: AstNode): void {
+    const stack = [message];
+    for (let n = stack.pop(); n !== undefined; n = stack.pop()) {
+      this.namedOnly.add(n);
+      if (n.type === 'BinaryExpression' && text(n, 'operator') === '+') for (const side of [child(n, 'left'), child(n, 'right')]) if (side !== undefined) stack.push(side);
+    }
+  }
+
+  /** T-E15: new Error(`refused: ${p} (~/.ssh)`): the text is a message, unless the file has its own Error. */
+  private errorMessage(n: AstNode): void {
+    const callee = child(n, 'callee');
+    const first = children(n, 'arguments')[0];
+    if (first !== undefined && callee?.type === 'Identifier' && BUILTIN_ERRORS.has(text(callee, 'name') ?? '')) this.errorTexts.push([text(callee, 'name') ?? '', first]);
   }
 
   // Pass 2: sinks, obfuscation and capabilities.
@@ -978,6 +1028,7 @@ class Analysis {
         break;
       case 'VariableDeclarator':
         this.onDestructure(n);
+        this.onTempFolder(n);
         break;
       case 'MemberExpression':
       case 'OptionalMemberExpression':
@@ -987,11 +1038,11 @@ class Analysis {
         }
         break;
       case 'TemplateLiteral':
-        if (!this.plusOperands.has(n)) this.strings(this.partial(n), n);
+        if (!this.plusOperands.has(n)) this.strings(this.partial(n), n, this.namedOnly.has(n));
         break;
       case 'BinaryExpression':
         // A path assembled from pieces, some unknown: home + '/.aws/' + name (T-E15).
-        if (text(n, 'operator') === '+' && !this.plusOperands.has(n)) this.strings(this.partial(n), n);
+        if (text(n, 'operator') === '+' && !this.plusOperands.has(n)) this.strings(this.partial(n), n, this.namedOnly.has(n));
         // XOR decoding loops: s.charCodeAt(i) ^ key. The result cannot be folded statically (T-E1).
         if (text(n, 'operator') === '^' && [child(n, 'left'), child(n, 'right')].some(isCharCodeAt)) {
           this.hit('js.undecodable-obfuscation', n);
@@ -1000,7 +1051,7 @@ class Analysis {
       case 'StringLiteral': {
         const value = text(n, 'value') ?? '';
         this.out.encodedLiteral(value, n.loc?.start.line);
-        this.strings(value, n, this.specifiers.has(n));
+        this.strings(value, n, this.namedOnly.has(n));
         break;
       }
       default:
@@ -1022,6 +1073,15 @@ class Analysis {
       if (member === undefined || local === undefined || p?.['computed'] === true) continue;
       this.scope.imports.set(local, { module: ref.module, member: ref.member === '' ? member : `${ref.member}.${member}` });
     }
+  }
+
+  /** T-E5: const dir = fs.mkdtempSync(prefix): dir is a folder, not a file made executable. */
+  private onTempFolder(n: AstNode): void {
+    const id = child(n, 'id');
+    const init = child(n, 'init');
+    if (id?.type !== 'Identifier' || this.scope.isAssigned(text(id, 'name') ?? '')) return;
+    const ref = this.resolve(child(init?.type === 'AwaitExpression' ? child(init, 'argument') : init, 'callee'));
+    if (ref?.kind === 'module' && moduleBase(ref.module) === 'fs' && FS_MKDTEMP.has(ref.member.replace(/^promises\./, ''))) this.madeDirs.add(this.textOf(id));
   }
 
   /** T-E1: how a name given by this expression was written (see Hiding). */
@@ -1148,7 +1208,7 @@ class Analysis {
   private onGlobalCall(n: AstNode, name: string, args: readonly (AstNode | undefined)[], isNew: boolean): void {
     if (name === 'eval') this.evalSink(n, args.slice(0, 1));
     else if (name === 'Function') {
-      if (this.isValidatorCodegen(args) || this.isKnownWrapper(args)) this.hit('js.eval-codegen', n);
+      if (this.isValidatorCodegen(args) || this.isKnownWrapper(args) || this.isZodCodegen(n, args)) this.hit('js.eval-codegen', n);
       else this.evalSink(n, args);
     }
     else if (TIMERS.has(name)) this.timerSink(n, args[0]);
@@ -1157,7 +1217,6 @@ class Analysis {
       this.network = true;
       this.cap('network', n);
     } else if (GLOBAL_EXEC.has(name)) this.cap('exec', n);
-    else if (name === 'Deno.env.toObject') this.cap('secrets', n);
   }
 
   private onModuleCall(n: AstNode, module: string, member: string, args: readonly (AstNode | undefined)[], isNew: boolean): void {
@@ -1170,13 +1229,25 @@ class Analysis {
     }
     else if (module === 'worker_threads' && member === 'Worker' && isNew && hasEvalOption(args[1])) this.evalSink(n, args.slice(0, 1));
     else if (module === 'child_process' && CP_EXEC.has(member)) this.commandSink(n, args[0]);
-    else if ((module === 'fs' || module === 'fs/promises') && FS_WRITE.has(member.replace(/^promises\./, ''))) this.write = true;
+    else if ((module === 'fs' || module === 'fs/promises') && FS_WRITE.has(member.replace(/^promises\./, ''))) this.onWrite(member, args);
+    else if ((module === 'fs' || module === 'fs/promises') && FS_OTHER_WRITE.has(member.replace(/^promises\./, ''))) this.otherWrites = true;
     else if ((module === 'fs' || module === 'fs/promises') && FS_CHMOD.has(member.replace(/^promises\./, ''))) {
       const mode = this.folder.value(args[1]);
       const bits = typeof mode?.v === 'number' ? mode.v : typeof mode?.v === 'string' ? Number.parseInt(mode.v, 8) : 0;
       if ((bits & 0o111) !== 0) this.chmods.push({ node: n, target: this.textOf(args[0]) });
     } else if ((module === 'fs' || module === 'fs/promises') && FS_MKDIR.has(member.replace(/^promises\./, ''))) {
       this.madeDirs.add(this.textOf(args[0]));
+    }
+  }
+
+  /** T-E5: a file written. Text that stands in the code is scanned with it; anything else may be a download. */
+  private onWrite(member: string, args: readonly (AstNode | undefined)[]): void {
+    this.write = true;
+    const content = /^(?:promises\.)?(?:write|append)File/.test(member) ? this.folder.value(args[1]) : undefined;
+    if (typeof content?.v === 'string' && !content.decoded) this.fixedFiles.add(this.textOf(args[0]));
+    else {
+      this.writesData = true;
+      this.dataFiles.add(this.textOf(args[0]));
     }
   }
 
@@ -1195,6 +1266,39 @@ class Analysis {
     if (EXEC_MODULES.has(base)) this.cap('exec', n);
   }
 
+  /**
+   * T-E2: the value of a constant declared in the innermost block around a node. A bundle declares short names many
+   * times, so the name alone says nothing. Anything else that declares the name closer (a parameter, a let, a loop, a
+   * var, a caught value) makes it unknown.
+   */
+  private blockConstant(name: string, at: AstNode): AstNode | undefined {
+    const start = at.start ?? -1;
+    const end = at.end ?? -1;
+    if (start < 0 || ++this.localLoads > MAX_LOCAL_LOADS) return undefined;
+    const covers = (n: AstNode): boolean => (n.start ?? Infinity) <= start && (n.end ?? -1) >= end;
+    // The nodes are in source order, parents first: the last one that covers the load is the innermost.
+    const around = this.nodes.filter((n) => n !== at && covers(n)).reverse();
+    for (const n of around) {
+      if (FUNCTION_NODES.has(n.type) && children(n, 'params').some((p) => patternNames(p).includes(name))) return undefined;
+      if (n.type === 'CatchClause' && patternNames(child(n, 'param')).includes(name)) return undefined;
+      let found: AstNode | undefined;
+      for (const c of nodeChildren(n)) {
+        if ((c.type === 'FunctionDeclaration' || c.type === 'ClassDeclaration') && text(child(c, 'id'), 'name') === name) return undefined;
+        if (c.type !== 'VariableDeclaration') continue;
+        for (const d of children(c, 'declarations')) {
+          if (!patternNames(child(d, 'id')).includes(name)) continue;
+          if (text(c, 'kind') !== 'const' || (n.type !== 'BlockStatement' && n.type !== 'Program') || child(d, 'id')?.type !== 'Identifier') return undefined;
+          found = child(d, 'init');
+          if (found === undefined) return undefined;
+        }
+      }
+      if (found !== undefined) return found;
+      // A var anywhere in a function belongs to the whole function.
+      if (FUNCTION_NODES.has(n.type) && this.nodes.some((v) => v.type === 'VariableDeclaration' && text(v, 'kind') === 'var' && (v.start ?? -1) >= (n.start ?? 0) && (v.end ?? Infinity) <= (n.end ?? 0) && children(v, 'declarations').some((d) => patternNames(child(d, 'id')).includes(name)))) return undefined;
+    }
+    return undefined;
+  }
+
   /** require(x) / import(x) (T-E2): a module name that is not fixed in the file. */
   private onModuleLoad(n: AstNode, arg: AstNode | undefined): void {
     if (arg === undefined) return;
@@ -1203,6 +1307,13 @@ class Analysis {
       this.capability(c.v, n);
       const how = this.nameHiding(arg, c);
       if (how !== NONE && SENSITIVE_MODULES.has(moduleBase(c.v))) this.hit(HIDDEN_ISSUE[how], n);
+      return;
+    }
+    const init = arg.type === 'Identifier' ? this.blockConstant(text(arg, 'name') ?? '', n) : undefined;
+    const fixed = this.folder.value(init);
+    if (typeof fixed?.v === 'string') {
+      this.capability(fixed.v, n);
+      if (SENSITIVE_MODULES.has(moduleBase(fixed.v))) this.hit(HIDDEN_ISSUE[this.hiding(init) === ALIAS ? ALIAS : COMPUTED], n);
       return;
     }
     this.hit('js.dynamic-import', n);
@@ -1253,6 +1364,38 @@ class Analysis {
       const list = parts?.[1];
       return parts?.length === 3 && parts[0] === w.before && parts[2] === w.after && typeof list !== 'string' && this.isWrapperList(list, w.list);
     });
+  }
+
+  /**
+   * T-E2: how the zod schema library compiles its parsers, which most MCP servers bundle:
+   * new F(...Object.keys(this.closed), `return function (${this.args.join(", ")}) {\n${content.join("\n")}\n};`) and
+   * new F(...constantNames, factoryCode), with constantNames = ["INVALID", ...ctx.constants.keys()] and
+   * factoryCode = `return (input) => {\n${code}\n}`. Only these exact shapes count, and like the validator they stay a
+   * review: the code is built at run time, and anyone can copy the shape.
+   */
+  private isZodCodegen(n: AstNode, args: readonly (AstNode | undefined)[]): boolean {
+    const [names, body] = args;
+    if (args.length !== 2 || names?.type !== 'SpreadElement') return false;
+    const local = (e: AstNode | undefined): AstNode | undefined => (e?.type === 'Identifier' ? this.blockConstant(text(e, 'name') ?? '', n) : e);
+    const spread = child(names, 'argument');
+    const list = local(spread);
+    const code = this.concatParts(local(body));
+    const [before, first, between, second, after] = code ?? [];
+    if (this.textOf(spread) === 'Object.keys(this.closed)') {
+      return code?.length === 5 && before === 'return function (' && between === ') {\n' && after === '\n};' && typeof first === 'object' && typeof second === 'object' &&
+        /^this\.args\.join\((["'`]),\1\)$/.test(this.textOf(first)) && this.isWrapperJoin(second);
+    }
+    const items = list?.type === 'ArrayExpression' ? children(list, 'elements') : [];
+    return items.length === 2 && this.folder.value(items[0])?.v === 'INVALID' && items[1]?.type === 'SpreadElement' &&
+      /^\w+\.constants\.keys\(\)$/.test(this.textOf(child(items[1], 'argument'))) &&
+      code?.length === 3 && before === 'return (input) => {\n' && typeof first === 'object' && first.type === 'Identifier' && between === '\n}';
+  }
+
+  /** lines.join("\n") of a plain variable. */
+  private isWrapperJoin(n: AstNode): boolean {
+    const callee = child(n, 'callee');
+    const args = children(n, 'arguments');
+    return n.type === 'CallExpression' && child(callee, 'object')?.type === 'Identifier' && text(child(callee, 'property'), 'name') === 'join' && args.length === 1 && this.folder.value(args[0])?.v === '\n';
   }
 
   /** depd: a plain variable. function-bind: a call whose last argument is ",", as names.join(",") or join(names, ","). */
@@ -1320,7 +1463,8 @@ class Analysis {
     if (values.every((c) => c !== undefined && isScalar(c.v))) {
       this.hit('js.eval-literal', n);
       const code = values.map((c) => String(c?.v)).join('\n');
-      if (values.some((c) => c?.decoded === true || c?.folded === true)) this.payload(code, n);
+      // Text that stands in the file as it is, under a constant's name, hides nothing.
+      if (values.some((c, i) => c?.decoded === true || this.nameHiding(codeArgs[i], c) === COMPUTED)) this.payload(code, n);
       return;
     }
     this.originBudget = ORIGIN_BUDGET;
@@ -1328,6 +1472,16 @@ class Analysis {
     const seen = new Set<AstNode>();
     let origin: Origin | undefined;
     for (const a of codeArgs) origin ??= this.origin(a, seen);
+    // T-E2: code collected piece by piece: parts.push(await r.text()); eval(parts.join('')).
+    if (origin === undefined && this.filled.size > 0) {
+      const open = this.originOpen;
+      this.originBudget = ORIGIN_BUDGET;
+      this.followFilled = true;
+      const again = new Set<AstNode>();
+      for (const a of codeArgs) origin ??= this.origin(a, again);
+      this.followFilled = false;
+      this.originOpen = open;
+    }
     // Built only from literals, yet too long or too deep to fold: what it runs was never checked (T-B5).
     this.evals.push({ node: n, origin: origin ?? (this.originOpen ? undefined : 'budget') });
   }
@@ -1394,13 +1548,20 @@ class Analysis {
         if (text(child(n, 'id'), 'name') !== undefined) this.classes.add(text(child(n, 'id'), 'name') ?? '');
         break;
       case 'CallExpression':
-      case 'NewExpression':
+      case 'NewExpression': {
+        const callee = child(n, 'callee');
+        if (callee?.type === 'MemberExpression' && callee['computed'] !== true && FILL_METHODS.has(text(child(callee, 'property'), 'name') ?? '')) {
+          const box = child(callee, 'object');
+          const name = box?.type === 'Identifier' ? text(box, 'name') : box?.type === 'MemberExpression' && box['computed'] !== true ? text(child(box, 'property'), 'name') : undefined;
+          for (const a of children(n, 'arguments')) if (a?.type !== 'StringLiteral' || (text(a, 'value') ?? '').length >= 64) push(this.filled, name, a);
+        }
         // A callback's parameters carry what the call gives it: res.on('data', (chunk) => ...), a response's then((t) => ...).
         for (const a of children(n, 'arguments')) {
           if (a === undefined || !FUNCTION_NODES.has(a.type)) continue;
           for (const p of children(a, 'params')) for (const name of patternNames(p)) push(this.callbackCalls, name, n);
         }
         break;
+      }
       default:
         break;
     }
@@ -1435,8 +1596,14 @@ class Analysis {
    */
   private origin(n: AstNode | undefined, seen: Set<AstNode>): Origin | undefined {
     if (n === undefined || seen.has(n)) return undefined;
-    if (--this.originBudget < 0) return 'budget';
+    if (--this.originBudget < 0) return this.followFilled ? undefined : 'budget';
     seen.add(n);
+    if (this.followFilled) {
+      const name = n.type === 'Identifier' ? text(n, 'name') : n.type === 'MemberExpression' && n['computed'] !== true ? text(child(n, 'property'), 'name') : undefined;
+      const held = name === undefined ? undefined : this.filled.get(name);
+      const found = held === undefined ? undefined : this.originOfAll(held, seen);
+      if (found !== undefined) return found;
+    }
     if (FUNCTION_NODES.has(n.type)) return undefined;
     switch (n.type) {
       case 'StringLiteral': {
@@ -1447,10 +1614,10 @@ class Analysis {
         const name = text(n, 'name') ?? '';
         const values = this.bindings.get(name);
         const calls = this.callbackCalls.get(name);
-        if (this.scope.imports.has(name)) return 'opaque'; // a value of another module: what it holds is not visible here
+        if (this.scope.imports.has(name)) return this.unknown(); // a value of another module: what it holds is not visible here
         const args = this.paramArgs.get(name);
         if (values === undefined && calls === undefined) {
-          if (!this.scope.isDeclared(name) && !JS_RUNTIME_VALUES.has(name)) return 'opaque'; // bound elsewhere
+          if (!this.scope.isDeclared(name) && !JS_RUNTIME_VALUES.has(name)) return this.unknown(); // bound elsewhere
           this.originOpen = true; // a parameter or a function
           return args === undefined ? undefined : this.originOfAll(args, seen);
         }
@@ -1469,14 +1636,17 @@ class Analysis {
         if (ref !== undefined && !(ref.kind === 'module' && isNetworkCall(ref))) {
           // process.argv, os.EOL, a file of the package: values of the runtime. A global set elsewhere, or a value of
           // another package, holds what the scan cannot see.
-          if (ref.kind === 'global') return ref.name === '' || JS_RUNTIME_VALUES.has(ref.name.split('.')[0] ?? '') ? undefined : 'opaque';
-          return PASS_MODULES_JS.has(ref.module) || /^[./]/.test(ref.module) || ref.module.startsWith('node:') ? undefined : 'opaque';
+          if (ref.kind === 'global') return ref.name === '' || JS_RUNTIME_VALUES.has(ref.name.split('.')[0] ?? '') ? undefined : this.unknown();
+          return PASS_MODULES_JS.has(ref.module) || /^[./]/.test(ref.module) || ref.module.startsWith('node:') ? undefined : this.unknown();
         }
         const prop = n['computed'] === true ? undefined : text(child(n, 'property'), 'name');
         const values = prop === undefined ? undefined : this.properties.get(prop);
         const parts = n['computed'] === true ? [child(n, 'object'), child(n, 'property')] : [child(n, 'object')];
         return this.originOfAll(parts, seen) ?? (values === undefined ? undefined : this.originOfAll(values, seen));
       }
+      case 'ObjectProperty':
+        // { kind: p }: the key names a property, it is no variable.
+        return this.originOfAll([n['computed'] === true ? child(n, 'key') : undefined, child(n, 'value')], seen);
       case 'CallExpression':
       case 'NewExpression':
       case 'OptionalCallExpression':
@@ -1484,6 +1654,11 @@ class Analysis {
       default:
         return this.originOfAll(nodeChildren(n), seen);
     }
+  }
+
+  /** A source the scan cannot see into. For what a container was filled with it does not count: see followFilled. */
+  private unknown(): Origin | undefined {
+    return this.followFilled ? undefined : 'opaque';
   }
 
   private originOfAll(nodes: readonly (AstNode | undefined)[], seen: Set<AstNode>): Origin | undefined {
@@ -1513,14 +1688,16 @@ class Analysis {
     const args = children(n, 'arguments');
     const ref = this.resolve(callee);
     if (ref !== undefined) {
-      if (ref.hidden !== NONE) return 'opaque';
+      if (ref.hidden !== NONE) return this.unknown();
+      if (isNetworkCall(ref)) return 'network';
+      if (ref.kind === 'global' && ref.name === 'atob') return 'decoded';
       if (ref.kind === 'global') {
         if (ref.name === 'Buffer.from' && args.length > 1 && /^(?:base64|base64url|hex)$/i.test(String(this.folder.value(args[1])?.v ?? '?'))) return 'decoded';
-        if (PASS_GLOBALS.has(ref.name) || ref.name.startsWith('Math.')) {
+        if (PASS_GLOBALS.has(ref.name) || ref.name.startsWith('Math.') || BUILTIN_METHOD.test(ref.name)) {
           if (ref.name === 'require') this.originOpen = true; // a module object
           return this.originOfAll(args, seen);
         }
-        if (!this.scope.isDeclared(ref.name.split('.')[0] ?? '')) return 'opaque'; // a global function of elsewhere
+        if (!this.scope.isDeclared(ref.name.split('.')[0] ?? '')) return this.unknown(); // a global function of elsewhere
       } else {
         if ((ref.module === 'fs' || ref.module === 'node:fs' || ref.module === 'fs/promises') && FILE_READS_JS.test(ref.member.replace(/^promises\./, 'promises.'))) {
           if (!this.isFixedPath(args[0], 0)) return 'file';
@@ -1528,7 +1705,7 @@ class Analysis {
           return undefined;
         }
         if (PASS_MODULES_JS.has(ref.module)) return this.originOfAll(args, seen);
-        return 'opaque'; // a function of another module: what it returns is not visible here
+        return this.unknown(); // a function of another module: what it returns is not visible here
       }
     }
     if (callee?.type === 'Identifier') {
@@ -1544,7 +1721,7 @@ class Analysis {
       if (method !== undefined && PASS_METHODS_JS.has(method)) return this.origin(receiver, seen) ?? this.originOfAll(args, seen);
       const returned = method === undefined ? undefined : this.returns.get(method); // this.helper(): defined in this file
       if (returned !== undefined) return this.origin(receiver, seen) ?? this.originOfAll([...returned, ...args], seen);
-      return 'opaque';
+      return this.unknown();
     }
     return this.origin(callee, seen) ?? this.originOfAll(args, seen);
   }
