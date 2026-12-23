@@ -75,6 +75,7 @@ describe('T-D4 ESLint guard', () => {
     ['core', "import https from 'node:https';\nexport const x = https;"],
     ['rules', "import { connect } from 'net';\nexport const x = connect;"],
     ['report', "import dns from 'node:dns/promises';\nexport const x = dns;"],
+    ['lock', "import net from 'node:net';\nexport const x = net;"],
     ['cli', "import { request } from 'undici';\nexport const x = request;"],
   ])('rejects a network import in src/%s', async (dir, code) => {
     expect(await lint(dir, code)).toContain('no-restricted-imports');

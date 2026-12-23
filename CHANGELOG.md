@@ -6,6 +6,11 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ### Added
 
+- Watching an approved package for changes (T-E12). `--lock` prints a lock (a hash of every file and finding) and
+  `--diff <lock>` compares a later version with it. Every changed, added or removed file is a review
+  (`lock.file-changed`, `lock.file-added`, `lock.file-removed`), and findings that were not there before are marked
+  `NEW` (`new_since_lock` and `changes` in JSON). An approval never lowers a verdict. A lock that cannot be read is
+  `INCOMPLETE` (`lock.invalid`), and one inside the scanned folder is refused. The scanner still writes no file.
 - Rules for attack types that were found too rarely (T-E4, T-E5, T-E7, T-E8, T-E9, T-E13), written on one half of
   MaliciousSkillBench and measured on the other. Block: `text.package-from-address`, `text.disk-wipe`,
   `text.crypto-miner`, `text.command-server`, `py.environment-exfil`, `js.environment-exfil`. Review:

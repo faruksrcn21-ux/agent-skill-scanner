@@ -15,6 +15,20 @@ export const TOOL_VERSION = '0.2.4';
 /** Longest location kept in a report, in code points. */
 export const LOCATION_MAX_LENGTH = 200;
 
+/** What the target turned out to be; null when it could not be read. */
+export type ScanKind = LocalKind | 'npm' | 'pypi' | null;
+
+/** What changed since the lock was made (T-E12). */
+export interface Changes {
+  readonly changed: number;
+  readonly added: number;
+  readonly removed: number;
+  readonly unchanged: number;
+  readonly sameVersion: boolean;
+  /** Indexes into the decision's findings. */
+  readonly newFindings: ReadonlySet<number>;
+}
+
 export interface ReportFinding {
   readonly code: string;
   readonly threat_id: string;
@@ -23,17 +37,28 @@ export interface ReportFinding {
   readonly message: string;
   readonly location?: { readonly untrusted_path: string; readonly truncated: boolean; readonly line?: number };
   readonly excerpt?: UntrustedExcerpt;
+  /** Only in a comparison with a lock (T-E12). */
+  readonly new_since_lock?: boolean;
 }
 
 export interface ScanReport {
   readonly schema_version: 1;
   readonly tool: { readonly name: string; readonly version: string };
-  readonly target: { readonly path: string; readonly kind: LocalKind | 'npm' | 'pypi' | null };
+  readonly target: { readonly path: string; readonly kind: ScanKind };
   readonly verdict: Verdict;
   readonly label: string;
   readonly exit_code: 0 | 1 | 2 | 3;
   readonly counts: Readonly<Record<Severity, number>>;
   readonly findings: readonly ReportFinding[];
+  /** Only in a comparison with a lock (T-E12). */
+  readonly changes?: {
+    readonly changed: number;
+    readonly added: number;
+    readonly removed: number;
+    readonly unchanged: number;
+    readonly new_findings: number;
+    readonly same_scanner_version: boolean;
+  };
   readonly notice: string;
 }
 
@@ -56,7 +81,7 @@ function toReportFinding(f: Decision['findings'][number]): ReportFinding {
   return out;
 }
 
-export function buildReport(decision: Decision, target: { readonly path: string; readonly kind: LocalKind | 'npm' | 'pypi' | null }): ScanReport {
+export function buildReport(decision: Decision, target: { readonly path: string; readonly kind: ScanKind }, changes?: Changes): ScanReport {
   return {
     schema_version: 1,
     tool: { name: TOOL_NAME, version: TOOL_VERSION },
@@ -65,7 +90,22 @@ export function buildReport(decision: Decision, target: { readonly path: string;
     label: decision.label,
     exit_code: decision.exitCode,
     counts: { ...decision.counts },
-    findings: decision.findings.map(toReportFinding),
+    findings: decision.findings.map((f, i) => {
+      const out = toReportFinding(f);
+      return changes === undefined || f.layer === 'lock' ? out : { ...out, new_since_lock: changes.newFindings.has(i) };
+    }),
+    ...(changes === undefined
+      ? {}
+      : {
+          changes: {
+            changed: changes.changed,
+            added: changes.added,
+            removed: changes.removed,
+            unchanged: changes.unchanged,
+            new_findings: changes.newFindings.size,
+            same_scanner_version: changes.sameVersion,
+          },
+        }),
     notice: NOTICE,
   };
 }
@@ -79,6 +119,20 @@ const SGR = { reset: '\u001b[0m', bold: '\u001b[1m', red: '\u001b[31m', yellow: 
 const SEVERITY_COLOR: Readonly<Record<Severity, string>> = { block: SGR.red, incomplete: SGR.magenta, review: SGR.yellow };
 const VERDICT_COLOR: Readonly<Record<Verdict, string>> = { BLOCK: SGR.red, INCOMPLETE: SGR.magenta, REVIEW: SGR.yellow, NO_FINDINGS: '' };
 
+function changeLines(c: ScanReport['changes']): string[] {
+  if (c === undefined) return [];
+  const none = c.changed + c.added + c.removed + c.new_findings === 0;
+  const lines = [
+    none
+      ? 'Changes:  none since the lock'
+      : `Changes:  ${c.changed} changed, ${c.added} added, ${c.removed} removed since the lock; ${c.new_findings} new findings`,
+  ];
+  if (c.new_findings > 0 && !c.same_scanner_version) {
+    lines.push('          (another version of the scanner made the lock, so a new finding can also come from a new rule)');
+  }
+  return lines;
+}
+
 export function renderText(report: ScanReport, options: { readonly color: boolean }): string {
   // Every value below is already visible-only; color codes are added around whole values afterwards.
   const paint = (text: string, color: string): string => (options.color && color !== '' ? `${SGR.bold}${color}${text}${SGR.reset}` : text);
@@ -88,11 +142,12 @@ export function renderText(report: ScanReport, options: { readonly color: boolea
     `Target:   ${report.target.path}${report.target.kind === null ? '' : ` (${report.target.kind})`}`,
     `Verdict:  ${paint(makeVisible(report.label), VERDICT_COLOR[report.verdict])}`,
     `Findings: ${block} block, ${incomplete} incomplete, ${review} review`,
+    ...changeLines(report.changes),
     '',
   ];
-  const sorted = report.findings.map((f, i) => ({ f, i })).sort((a, b) => RANK[a.f.severity] - RANK[b.f.severity] || a.i - b.i);
+  const sorted = report.findings.map((f, i) => ({ f, i })).sort((a, b) => RANK[a.f.severity] - RANK[b.f.severity] || Number(b.f.new_since_lock === true) - Number(a.f.new_since_lock === true) || a.i - b.i);
   for (const { f } of sorted) {
-    lines.push(`${paint(`[${f.severity}]`, SEVERITY_COLOR[f.severity])} ${f.threat_id} ${f.code} (${f.layer})`);
+    lines.push(`${paint(`[${f.severity}]`, SEVERITY_COLOR[f.severity])}${f.new_since_lock === true ? ' NEW' : ''} ${f.threat_id} ${f.code} (${f.layer})`);
     if (f.location !== undefined) lines.push(`  at ${f.location.untrusted_path}${f.location.line === undefined ? '' : `:${f.location.line}`}`);
     lines.push(`  ${f.message}`);
     if (f.excerpt !== undefined) lines.push(`  untrusted excerpt: ${JSON.stringify(f.excerpt.untrusted_excerpt)}`);

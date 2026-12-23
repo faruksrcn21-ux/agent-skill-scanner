@@ -4,13 +4,16 @@
 // content (T-G1). Nothing is sent over the network unless the target is a registry package (npm:, pypi:) and
 // --online is given (both are needed, so a package name from an untrusted list cannot start a download alone), or
 // --osv is given: then the names and versions of the package and its dependencies go to api.osv.dev (T-E13).
+import { realpathSync, statSync } from 'node:fs';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { extractArchive } from '../core/extract/index.ts';
 import { type LocalResult, readLocal } from '../core/extract/local.ts';
 import { Deadline, DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
 import { createParser } from '../core/parse/index.ts';
 import { decide, type LayerResult, runLayer } from '../core/verdict/index.ts';
-import { buildReport, renderJson, renderText, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
+import { compareFiles, createLock, type FileChanges, type Lock, lockFinding, newFindings, readLock } from '../lock/index.ts';
+import { buildReport, renderJson, renderText, type ScanKind, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
 import type { Transport } from '../fetch/http.ts';
 import { checkOsv } from '../fetch/osv.ts';
 import { fetchPackage } from '../fetch/registry.ts';
@@ -48,9 +51,16 @@ With --osv, the package and the packages it bundles or depends on (package.json,
 package-lock.json, requirements files, Python package metadata) are looked up in OSV's list of
 known malicious packages. Their names and versions are sent to api.osv.dev; nothing else is.
 
+With --lock, a lock of the package is printed (a hash of every file and finding) and the report
+goes to standard error: ${TOOL_NAME} --lock <path> > skill.lock.json. Later, --diff
+skill.lock.json <path> reports every file and finding that is new or changed since then. Keep the
+lock outside the package: whoever can change it can hide a change.
+
 Options:
   --online       Allow downloading an npm: or pypi: target
   --osv          Look up the package and its dependencies in OSV (sends their names to api.osv.dev)
+  --lock         Print a lock of the package as it is now
+  --diff <lock>  Report what changed since the lock was made
   --json         Print the report as JSON
   --no-color     Do not color the text report
   -h, --help     Show this help
@@ -65,21 +75,49 @@ Exit codes:
 
 export const INTERNAL_ERROR = 'INCOMPLETE: internal error; the scan did not finish.\n';
 
+export const LOCK_INSIDE = 'The lock is inside the scanned folder, where an update of the package could replace it. Move it elsewhere.\n';
+export const NO_LOCK = 'No lock was made: part of the package could not be read.\n';
+
 /** One request may take at most this long; the scan's own time limit still applies to the whole run. */
 const FETCH_TIMEOUT_MS = 60_000;
 /** The whole OSV lookup, every request included. */
 const OSV_TIMEOUT_MS = 120_000;
 
 type Target = { readonly path: string; readonly kind: ScanKind };
-type ScanKind = LocalResult['kind'] | 'npm' | 'pypi';
+
+interface Scanned {
+  readonly layers: LayerResult[];
+  readonly shown: Target;
+  /** Undefined when nothing could be read. */
+  readonly files: LocalResult['files'] | undefined;
+  /** Every file of the package could be read. */
+  readonly allRead: boolean;
+  readonly diff: { readonly lock: Lock; readonly changes: FileChanges } | undefined;
+}
+
+/** T-E12: a lock inside the scanned folder proves nothing, as an update of the package can replace it. */
+function isInside(path: string, folder: string): boolean {
+  const within = (p: string, f: string): boolean => {
+    const rel = relative(f, p);
+    return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  };
+  try {
+    if (!statSync(folder).isDirectory()) return false;
+    if (within(resolve(path), resolve(folder))) return true;
+    return within(realpathSync.native(path), realpathSync.native(folder));
+  } catch {
+    return false; // the lock or the folder is missing: reading it reports that
+  }
+}
 
 async function scan(
   target: string,
   spec: PackageSpec | null,
   osv: boolean,
+  lockPath: string | undefined,
   limits: Limits,
   options: CliOptions,
-): Promise<{ layers: LayerResult[]; shown: Target }> {
+): Promise<Scanned> {
   const deadline = new Deadline(limits.totalTimeoutMs);
   const layers: LayerResult[] = [];
   let files: LocalResult['files'] | undefined;
@@ -137,7 +175,20 @@ async function scan(
       await parser.close();
     }
   }
-  return { layers, shown };
+  const allRead = read !== undefined && layers.some((l) => l.layer === 'extract' && l.complete);
+  let diff: Scanned['diff'];
+  if (read !== undefined && lockPath !== undefined) {
+    layers.push(
+      await runLayer('lock', () => {
+        const lock = readLock(lockPath, limits);
+        if (lock === null) return { findings: [lockFinding('invalid')], complete: false };
+        const changes = compareFiles(lock, read, shown.kind, allRead);
+        diff = { lock, changes };
+        return { findings: changes.findings, complete: true };
+      }),
+    );
+  }
+  return { layers, shown, files, allRead, diff };
 }
 
 export async function main(argv: readonly string[], io: CliIo, options: CliOptions = {}): Promise<ExitCode> {
@@ -151,6 +202,8 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
         json: { type: 'boolean' },
         online: { type: 'boolean' },
         osv: { type: 'boolean' },
+        lock: { type: 'boolean' },
+        diff: { type: 'string' },
         'no-color': { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
         version: { type: 'boolean', short: 'v' },
@@ -175,6 +228,11 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
     return 3;
   }
 
+  if (values.diff === '' || (values.lock === true && values.diff !== undefined)) {
+    io.err(`Use --diff with the path of a lock, and not together with --lock.\n\n${USAGE}`);
+    return 3;
+  }
+
   let spec: PackageSpec | null = null;
   if (isRegistryTarget(target)) {
     spec = parseSpec(target);
@@ -189,9 +247,31 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
   }
 
   try {
-    const { layers, shown } = await scan(target, spec, values.osv === true, options.limits ?? DEFAULT_LIMITS, options);
-    const report = buildReport(decide(layers), shown);
-    io.out(values.json === true ? renderJson(report) : renderText(report, { color: io.color && values['no-color'] !== true }));
+    if (values.diff !== undefined && spec === null && isInside(values.diff, target)) {
+      io.err(LOCK_INSIDE);
+      return 3;
+    }
+    const limits = options.limits ?? DEFAULT_LIMITS;
+    const { layers, shown, files, allRead, diff } = await scan(target, spec, values.osv === true, values.diff, limits, options);
+    const decision = decide(layers);
+    const report = buildReport(
+      decision,
+      shown,
+      diff && { ...diff.changes, sameVersion: diff.lock.sameVersion, newFindings: newFindings(diff.lock, decision.findings, files ?? [], shown.kind) },
+    );
+    const text = values.json === true ? renderJson(report) : renderText(report, { color: io.color && values['no-color'] !== true });
+    if (values.lock === true) {
+      io.err(text);
+      // A lock of a package that was not fully read would call the rest "added" later, or miss it.
+      const lock = files !== undefined && allRead ? createLock(files, decision, shown.kind, limits) : null;
+      if (lock === null) {
+        io.err(NO_LOCK);
+        return 3;
+      }
+      io.out(lock);
+      return report.exit_code;
+    }
+    io.out(text);
     return report.exit_code;
   } catch {
     try {

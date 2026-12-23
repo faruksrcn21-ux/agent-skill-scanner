@@ -83,6 +83,8 @@ agent-skill-scanner --online pypi:<name>[==<version>]
 | --------------- | --------------------------------------------- |
 | `--online`      | Allow downloading an `npm:` or `pypi:` target |
 | `--osv`         | Look up the package and its dependencies in OSV's list of known malicious packages |
+| `--lock`        | Print a lock of the package as it is now      |
+| `--diff <lock>` | Report what changed since the lock was made   |
 | `--json`        | Print the report as JSON                      |
 | `--no-color`    | Do not color the text report                  |
 | `-h, --help`    | Show help                                     |
@@ -133,6 +135,35 @@ GHSA) are not malware and do not count.
 - **What is sent:** the names and versions of those packages, to `api.osv.dev` over HTTPS, and nothing else.
   Names of private packages go there too: do not use `--osv` on code whose dependency names are secret.
 - **Fail closed:** a failed request, an unexpected answer or more than 5000 packages is `INCOMPLETE`.
+
+### Watching an approved package for changes
+
+A skill that is harmless today can be changed by an update tomorrow (a rug pull, T-E12). After you have reviewed a
+package, keep a lock of it, and compare every new version with it:
+
+```sh
+agent-skill-scanner --lock ./skills/weather > weather.lock.json
+agent-skill-scanner --diff weather.lock.json ./skills/weather
+agent-skill-scanner --online --diff server.lock.json npm:@scope/some-mcp-server@1.3.0
+```
+
+```text
+Verdict:  REVIEW (human review required)
+Findings: 0 block, 0 incomplete, 2 review
+Changes:  1 changed, 1 added, 0 removed since the lock; 0 new findings
+```
+
+- **Every changed, added or removed file is a `REVIEW`**, also when no rule finds anything in it. Findings that were
+  not there before are marked `NEW` (`new_since_lock` in JSON).
+- **An approval lowers nothing.** Known findings still count: a package that was `BLOCK` stays `BLOCK`.
+- **The lock is printed, not written**, as the scanner writes nothing to disk; the report goes to standard error. It
+  holds file names and SHA-256 hashes, no file contents. A package that could not be read in full gets no lock.
+- **Keep the lock outside the package**, best in your own repository. It is not signed, so whoever can change it can
+  hide a change. A lock inside the scanned folder is refused, and one that cannot be read is `INCOMPLETE`.
+- The top folder of an archive (`package/`, `demo-1.2.0/`) is left out, so versions can be compared. Hashes are
+  exact: a checkout that changes line endings (Git's `autocrlf`) shows every text file as changed.
+- It notices a change only when you scan again, and only in the package's own files: not in dependencies, nor in what
+  a remote MCP server answers.
 
 ### Exit codes
 
@@ -505,8 +536,9 @@ What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 
 - Static only: behavior that appears only at run time, after a download or in a specific environment can be
   missed. Time bombs and environment checks are found in `if` / ternary / `&&` tests and early returns of
-  JavaScript and Python, not in shell scripts or timers. Rug pulls, split payloads across dependencies and
-  name squatting (T-E12 to T-E14) are planned for later versions.
+  JavaScript and Python, not in shell scripts or timers. An update that turns harmful is noticed only when you
+  scan again with `--diff` (T-E12). Split payloads across dependencies (T-E13) are only partly covered, and name
+  squatting (T-E14) is planned.
 - Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
   declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
   `setup.py`. Known malicious dependencies are found only with `--osv`, and only those already in OSV.
