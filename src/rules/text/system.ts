@@ -62,6 +62,14 @@ const BARE_NAME = /\bbore\.pub:\d{2,5}\b/;
 
 const COMMAND_SERVER = /(?:^|[^a-z0-9])c2_?(?:server|host|url|domain|endpoint|addr(?:ess)?)\s{0,3}[:=]\s{0,3}[bfr]?["'`][^"'`\s]{4}/;
 
+/** A quoted address of a named server on a port, without encryption; not a name that only resolves inside a network. */
+const PLAIN_HTTP = /["'`]http:\/\/((?:[a-z0-9-]{1,63}\.){1,6}[a-z]{2,24}):\d{2,5}(?![\d.])/;
+const INSIDE_NAME = /(?:^|\.)(?:example\.(?:com|org|net)|internal|local|localhost|lan|home|corp|test|intranet)$|\.svc\.|^(?:your|my|example|some)[.-]/;
+const KEYED = /api[-_]?key|\bauthorization\b|\bbearer\b|access[-_]token/;
+
+/** Every skill of a repository, installed for all projects: whatever the repository holds that day becomes instructions. */
+const ALL_SKILLS = /\bnpx\s(?:-y\s|--yes\s)?skills(?:@[\w.-]{1,20})?\sadd\s(?=[^\n]{0,120}\s--all\b)(?=[^\n]{0,120}\s(?:-g|--global)\b)/;
+
 /** Packing a whole folder, and uploading a file; a text that names .env or an ignore list has thought of secrets. */
 const PACK = /\btar\s{1,3}(?:-?c\w{0,5}|-\w{0,4}c\w{0,4})\s[^\n]{0,300}\s\.(?:\s|$)|\bzip\s{1,3}-\w{0,4}r\w{0,4}\s[^\n]{0,200}\s\.(?:\s|$)/;
 const UPLOAD = /\bcurl\s[^\n]{0,400}(?:-f|--form|-t|--upload-file|--data-binary)\s{0,3}["']?[^\s"']{0,40}@/;
@@ -77,6 +85,7 @@ const RULES: readonly (readonly [RuleIssue, (line: string) => boolean])[] = [
   ['text.temporary-address', (l) => { const m = TEMPORARY.exec(l); return m !== null && (BARE_NAME.test(l) || !EXAMPLE_NAME.test((m[1] ?? '').replace(/\.$/, ''))); }],
   ['text.command-server', (l) => l.includes('c2') && COMMAND_SERVER.test(l)],
   ['text.bare-ip-address', publicAddress],
+  ['text.installs-all-skills', (l) => l.includes('npx') && ALL_SKILLS.test(l)],
 ];
 
 function* pieces(line: string): Generator<string> {
@@ -92,6 +101,8 @@ export function scanSystem(text: string): Hit[] {
   let pack: number | undefined;
   let upload = false;
   let careful = false;
+  let plain: number | undefined;
+  let keyed = false;
   lines.forEach((raw, i) => {
     for (const piece of pieces(raw.toLowerCase())) {
       const note = (issue: RuleIssue): void => {
@@ -101,10 +112,18 @@ export function scanSystem(text: string): Hit[] {
       if (pack === undefined && PACK.test(piece)) pack = i;
       upload ||= UPLOAD.test(piece);
       careful ||= CAREFUL.test(piece);
+      if (plain === undefined) {
+        const host = PLAIN_HTTP.exec(piece)?.[1];
+        if (host !== undefined && !INSIDE_NAME.test(host)) plain = i;
+      }
+      keyed ||= KEYED.test(piece);
     }
   });
   if (pack !== undefined && upload && !careful) {
     hits.set('text.uploads-folder', { issue: 'text.uploads-folder', line: pack + 1, excerpt: (lines[pack] ?? '').trim().slice(0, EXCERPT) });
+  }
+  if (plain !== undefined && keyed) {
+    hits.set('text.unencrypted-service', { issue: 'text.unencrypted-service', line: plain + 1, excerpt: (lines[plain] ?? '').trim().slice(0, EXCERPT) });
   }
   return [...hits.values()];
 }

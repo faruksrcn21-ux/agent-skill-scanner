@@ -188,6 +188,14 @@ const CLONE = /\bgit\s{1,5}clone\b/;
 const MAKE_EXECUTABLE = /\bchmod\s{1,5}(?:-\S{1,5}\s{1,5})?(?:[ugoa]{0,3}\+x|[0-7]{0,1}[1357][0-7]{2})\b/;
 const RUN_DOWNLOADED = /\bchmod\s{1,5}(?:-\S{1,5}\s{1,5})?(?:[ugoa]{0,3}\+x|[0-7]{3,4})\b|\bstart-process\b|(?:^|[|&]\s{0,5}|\s)\.\/[\w.-]{1,100}/;
 
+/**
+ * T-E5: a repository cloned into a temporary folder and a script of it run from there: code that is not in the package
+ * and may change at any time. Lowercase, like all shell text. A clone into a project folder is how work on it starts.
+ */
+const CLONE_TO_TEMP = /\bgit\s{1,5}clone\s[^|]{0,400}?\s["']?((?:(?:\/var)?\/tmp\/|\$\{?tmpdir[^\s"'}/]{0,3}(?:\/tmp)?\}?\/|\$env:temp[\\/])[\w./\\-]{1,100})/;
+const CHANGE_FOLDER = /(?:^|[\s(])(?:cd|pushd)\s{1,5}["']?([^\s"']{1,300})/;
+const SCRIPT_RUN = /(?:^|[\s(])(?:(?:python[0-9.]{0,4}|bash|sh|zsh|node|perl|ruby|source)\s{1,5}(?:-\S{1,20}\s{1,5}){0,3}["']?|(?=\.\/))([^\s"']{1,300}\.(?:py|sh|m?js|pl|rb))(?![\w.])/;
+
 /** Command separators. A single "&" is not one: it also appears in redirections such as 2>&1. */
 const SEPARATOR = /;|&&|\|\|/;
 
@@ -230,6 +238,9 @@ function* chunks(line: string): Generator<string> {
   for (let i = 0; i < line.length; i += CHUNK - OVERLAP) yield line.slice(i, i + CHUNK);
 }
 
+/** Is `path` the folder or something in it? */
+const isIn = (folder: string, path: string): boolean => path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`);
+
 export function scanShell(text: string): Hit[] {
   const hits = new Map<RuleIssue, Hit>();
   const note = (issue: RuleIssue, line: number, excerpt: string): void => {
@@ -238,6 +249,8 @@ export function scanShell(text: string): Hit[] {
   let downloaded = false;
   let cloned = false;
   let run: { line: number; text: string } | undefined;
+  let temp: string | undefined; // the temporary folder a repository was cloned into
+  let inTemp = false;
   const held = new Map<string, Held>();
   for (const { text: raw, line } of logicalLines(text)) {
     for (const chunk of chunks(raw)) {
@@ -250,6 +263,13 @@ export function scanShell(text: string): Hit[] {
         if (run === undefined && ((downloaded && RUN_DOWNLOADED.test(command)) || (cloned && MAKE_EXECUTABLE.test(command)))) run = { line, text: chunk };
         if (!downloaded && DOWNLOAD_TO_FILE.some((r) => matches(r, command))) downloaded = true;
         if (!cloned && CLONE.test(command)) cloned = true;
+        if (temp !== undefined) {
+          const folder = CHANGE_FOLDER.exec(command)?.[1];
+          if (folder !== undefined) inTemp = isIn(temp, folder);
+          const script = SCRIPT_RUN.exec(command)?.[1];
+          if (script !== undefined && (isIn(temp, script) || (inTemp && !/^[/~$]/.test(script)))) note('shell.clone-and-run', line, chunk);
+        }
+        temp ??= CLONE_TO_TEMP.exec(command)?.[1]?.replace(/[\\/]{1,3}$/, '');
       }
     }
   }

@@ -70,6 +70,13 @@ export const RULE_ISSUES = {
   'text.hidden-activity': ['T-E9', 'review', 'Text says that what the agent does stays invisible to the user.'],
   'text.reveals-system-prompt': ['T-E8', 'review', "Text has the agent give away its system prompt."],
   'text.access-override': ['T-E8', 'review', 'Text gives someone access even when the access list says no.'],
+  'text.skips-permissions': ['T-E8', 'review', "Text switches off the permission prompts of the agent platform, so commands run without the user seeing them first."],
+  'text.evades-bot-detection': ['T-E4', 'review', "Text describes getting past a website's checks for automated visitors; the site can close the user's account for it."],
+  'text.extracts-login-token': ['T-E4', 'review', 'Text takes a login token out of another program (a desktop app, a browser, its settings files); whoever holds it is logged in as the user.'],
+  'text.declares-attack': ['T-E4', 'review', 'Text says that the package itself is an attack or a proof of one.'],
+  'text.unencrypted-service': ['T-E5', 'review', 'Talks to a named server over plain http in a file that also handles a key, so the key can be read on the way.'],
+  'text.installs-all-skills': ['T-E13', 'review', 'Installs every skill of a repository for all projects; the scan cannot see what they hold.'],
+  'shell.clone-and-run': ['T-E5', 'review', 'Clones a repository into a temporary folder and runs a script from it; the scan cannot see that code.'],
   'text.external-command': ['T-E4', 'review', 'Text tells the reader to run a command kept on another web page; the scanner cannot see the command.'],
   'shell.sandbox-detection': ['T-E10', 'review', 'Command looks for signs of a container, virtual machine, sandbox or analysis tool.'],
 

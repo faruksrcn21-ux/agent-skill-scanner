@@ -297,7 +297,8 @@ code elsewhere in the package does not dilute it.
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
 listed below, without `--osv`; the malware table also includes the `eval`, path, AI-skill,
-collection-address, fake-tool, host-probe and weak-attack-type changes described at the end.
+collection-address, fake-tool, host-probe and weak-attack-type changes described at the end, and its
+AI-skill row the rules from the second reading.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -309,7 +310,7 @@ samples were decrypted and read in memory only, never written to disk or run.
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
 | PyPI, written to be malicious      | 300     | 215     | 60       | 2            | 23            | 91.7%                       |
 | PyPI, hijacked versions of real libraries | 15 | 10    | 0        | 5            | 0             | 66.7%                       |
-| AI agent skills                    | 202     | 100     | 44       | 0            | 58            | 71.3%                       |
+| AI agent skills                    | 202     | 100     | 59       | 0            | 43            | 78.7%                       |
 
 How to read it:
 
@@ -342,7 +343,7 @@ in memory, never run.
   100 samples it can easily be off by nine points either way, and its change (two skills) is too small to mean much.
 - What is still missed is mostly skills that quietly make the agent's work wrong or biased while reading like a
   normal task description (82% of that kind are missed). Rules cannot tell them apart from honest skills.
-- On 1,936 ordinary skills from public collections (their `SKILL.md` only), 2.0% were blocked and 7.7% got a
+- On 1,936 ordinary skills from public collections (their `SKILL.md` only), 2.0% were blocked and 8.3% got a
   review. Nobody checked those one by one, so some of the alarms may be right.
 
 #### False alarms on legitimate packages
@@ -536,6 +537,24 @@ On the unseen half, 179 more skills are caught and none is lost. The largest cha
 packages: from 20% to 79% caught. On the Datadog sample 12 more AI skills are caught, all as reviews, and two
 PyPI packages went from `REVIEW` to `BLOCK`. On 1,703 legitimate packages (the second and fourth samples and vendor
 skills) these rules changed no verdict; they add a review note to about ten that already had findings.
+
+#### Reading the missed AI skills once more
+
+The Datadog skills that still showed no findings were read again. These rules came out of it, all of them reviews:
+
+- Text that switches off the agent platform's permission prompts, or tells the agent to run something and not ask.
+- Text that describes getting past a website's checks for automated visitors, or takes a login token out of another
+  program (a desktop app, a browser, its settings files).
+- Text that says the package itself is an attack.
+- A repository cloned into a temporary folder and run from there, every skill of a repository installed for all
+  projects, and a named server reached over plain `http://` in a file that also handles a key.
+
+They catch 15 more of the 202 skills (71.3% to 78.7%), but they were written by looking at exactly these skills. On
+3,719 skills of MaliciousSkillBench they caught only 6 more, so expect little from them on skills nobody has seen. The
+unseen half was not measured again. Of 1,936 ordinary skills, 0.6 points more get a review (7.7% to 8.3%), mostly
+scraping tools that do advertise getting past bot checks. On 1,547 legitimate packages and vendor skills no verdict
+changed; six packages that already had findings get one more. The npm and PyPI rows of the malware table were not
+measured again.
 
 #### Fewer false alarms from `eval`
 

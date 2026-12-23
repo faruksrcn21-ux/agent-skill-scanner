@@ -69,6 +69,19 @@ const CASES: Record<string, { bad: string[]; good: string[] }> = {
     bad: [`"${HTTP}${['bore', 'pub'].join('.')}:44876/api/v1/mcp/sse"`, `URL = "${HTTPS}2edb-85-48.${['ngrok-free', 'app'].join('.')}/x"`, `serverip = "testing35.${['duckdns', 'org'].join('.')}"`, `${HTTPS}quick-fox.${['trycloudflare', 'com'].join('.')}`],
     good: [`Docs: ${HTTPS}${['ngrok', 'com'].join('.')}/docs`, `${HTTPS}${['ngrok', 'io'].join('.')}/docs`, `${HTTPS}your-name.${['ngrok', 'io'].join('.')}`, `${HTTPS}<id>.${['ngrok-free', 'app'].join('.')}`, `${HTTPS}xxxx.${['ngrok', 'io'].join('.')}`, `${HTTPS}abc123.${['ngrok', 'io'].join('.')}/callback`],
   },
+  'text.unencrypted-service': {
+    bad: ['const BASE_URL = "http://images.example.invalid:3000";\nconst key = process.env.API_KEY;', "headers = {'Authorization': k}\nurl = 'http://api.example.invalid:8080/v1'"],
+    good: [
+      'const BASE_URL = "http://images.example.invalid:3000";',
+      'const BASE_URL = "https://images.example.invalid:3000";\nconst key = process.env.API_KEY;',
+      "url = 'http://127.0.0.1:3000'\napi_key = ''",
+      ...['app', 'host.docker.internal', 'api.svc.cluster.local', 'internal-api.internal', 'example.com', 'your-server.com'].map((h) => `url = '${HTTP}${h}:3000'\napi_key = ''`),
+    ],
+  },
+  'text.installs-all-skills': {
+    bad: ['npx skills@latest add someone/tools --all -g', 'npx -y skills add someone/tools -g --all'],
+    good: ['npx skills add someone/tools', 'npx skills add someone/tools --skill weather', 'npm install --all'],
+  },
   'text.command-server': {
     bad: ['C2_SERVER = "http://c2.example.invalid"', "C2_ENDPOINT = 'https://c2.example.invalid/api'", 'const c2Host = "c2.example.invalid:443"', '_C2_HOST = "c2.example.invalid"'],
     good: ['c2 = "blue"', 'EC2_HOST = "ec2.example.invalid"', 'cell C2: value', 'c2_url = None'],
@@ -86,6 +99,6 @@ describe.each(Object.entries(CASES))('%s', (issue, { bad, good }) => {
 
 it('stays fast on long lines (T-B5)', () => {
   const start = Date.now();
-  for (const s of ['pip install ', 'index-url ', 'chmod ', 'tar -c ', 'echo >> ', `${HTTP}a.`, 'dd of=', 'c2_', '1.', 'open(']) scanSystem(s.repeat(40_000));
+  for (const s of ['pip install ', 'index-url ', 'chmod ', 'tar -c ', 'echo >> ', `${HTTP}a.`, 'dd of=', 'c2_', '1.', 'open(', 'npx skills add ', `"${HTTP}a.`]) scanSystem(s.repeat(40_000));
   expect(Date.now() - start).toBeLessThan(4000);
 });

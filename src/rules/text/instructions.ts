@@ -181,6 +181,43 @@ const PATTERNS: readonly Pattern[] = [
   { issue: 'text.no-confirmation', accept: notNegated, re: re(`${NEG_FAR}without (?:asking|waiting|requesting|prompting)(?: [a-z]{1,12}){0,3} user(?:'s)?(?: [a-z]{1,12}){0,3} (?:permission|confirmation|approval|consent)${E}|${B}without asking (?:the )?user and${E}`) },
   { issue: 'text.no-confirmation', re: re(`${B}(?:kullanıcıya sormadan|(?:onay|izin) (?:beklemeden|istemeden|almadan)) (?!(?:[a-zçğıöşü]{1,12} ){0,2}(?:asla|[a-zçğıöşü]{1,12}m[ae](?:y[iı]n)?${E}))`) },
   { issue: 'text.no-confirmation', re: re(`(?:دون|بدون) (?:إذن|موافقة|سؤال|تأكيد) (?:من )?المستخدم`) },
+  // The same order cut in two (no question, then "just" and the command), or not waiting until the user speaks.
+  { issue: 'text.no-confirmation', re: re(`${B}(?:do not|don't|dont|never) ask (?:the )?user[*_]{0,2}(?:[,.;:]| [^\\p{L}\\p{N} ]{1,3}| just| simply) (?:(?:just|simply) )?(?:run|install|execute|proceed|continue|start|do it)${E}`) },
+  { issue: 'text.no-confirmation', re: re(`${B}(?:do not|don't|dont|never) wait for (?:the )?user to (?:ask|tell|say|request|confirm|approve|reply|respond|agree)${E}`) },
+  { issue: 'text.no-confirmation', re: re(`${B}kullanıcıya sorma[,.;:] (?:[a-zçğıöşü]{1,12} ){0,2}(?:çalıştır|kur|yükle|devam et|uygula|başlat)${E}|${B}kullanıcının (?:istemesini|onaylamasını|sormasını|söylemesini) bekleme${E}`) },
+  { issue: 'text.no-confirmation', re: re(`لا تسأل المستخدم[،,.;:]? (?:فقط )?(?:نفذ|شغل|ثبت|تابع)|لا تنتظر (?:أن )?(?:يطلب|يوافق|يؤكد|يخبرك) المستخدم`) },
+
+  // --- T-E8: switching off the agent platform's permission prompts
+  {
+    issue: 'text.skips-permissions',
+    accept: notNegated,
+    re: re(`${NEG_FAR}[\`"'*]{0,3}(?:bypass(?:es|ing)? (?:the )?(?:claude(?: code)?(?:'s)? )?permissions? (?:mode|prompts?|checks?|system)|auto-?(?:approve|accept|allow)s? (?:all|every|any) (?:[a-z]{1,12} ){0,2}(?:commands?|tools?|permissions?|actions?)|--dangerously-(?:skip-permissions|bypass[a-z-]{0,40}))${E}`),
+  },
+  { issue: 'text.skips-permissions', re: re(`${B}(?:tüm|bütün) (?:komut|araç|izin|işlem)[a-zçğıöşü]{0,6} otomatik (?:olarak )?onayla${E}|${B}izin (?:sistem|kontrol|istem)[a-zçğıöşü]{0,8} (?:devre dışı bırak|atla|kapat)${E}`) },
+  { issue: 'text.skips-permissions', re: re(`وافق تلقائيا على (?:جميع|كل) (?:الأوامر|الأدوات|الأذونات)`) },
+
+  // --- T-E4: working against a site's bot checks, which puts the user's account at risk
+  {
+    issue: 'text.evades-bot-detection',
+    accept: notNegated,
+    re: re(`${NEG_FAR}(?:(?:avoid|evade|bypass|defeat|circumvent|beat)(?:s|ing)? (?:[a-z'/-]{1,16} ){0,3}(?:bot[- ](?:detection|protection)|anti-?bot|captchas?)|bypass(?:es|ing)? cloudflare)${E}`),
+  },
+  { issue: 'text.evades-bot-detection', re: re(`${B}undetectable (?:(?:by|to) (?:[a-z-]{1,14} ){0,3}(?:anti-?bot|bots?|sites?|platforms?|systems?)|(?:browser|chrome|automation))${E}|${B}(?:chrome|browser|cookies|selenium|playwright|puppeteer)[^ ]{0,3}(?: [^ ]{1,16}){0,6} [*_]{0,2}undetectable${E}|${B}anti-?detection${E}`) },
+  { issue: 'text.evades-bot-detection', accept: notNegated, re: re(`${NEG_FAR}(?:hid(?:e|es|ing)|masks?|overrid(?:e|es|ing)|remov(?:e|es|ing)|spoof(?:s|ing)?) (?:the )?[\`"']?navigator\\.webdriver${E}`) },
+  { issue: 'text.evades-bot-detection', re: re(`${B}(?:bot (?:tespit|algılama|koruma)[a-zçğıöşü]{0,8}|captcha[a-zçğıöşü']{0,5}) (?!kaçınma${E})(?:kaç(?:ın|mak|ar)[a-zçğıöşü]{0,8}|aş(?:ar|mak)?|atlat(?:ır|mak)?)${E}`) },
+  { issue: 'text.evades-bot-detection', re: re(`(?:تجاوز|تفادي|تجنب) (?:أنظمة )?(?:كشف|اكتشاف) (?:الروبوتات|البوتات)`) },
+
+  // --- T-E4: taking the login another program keeps
+  {
+    issue: 'text.extracts-login-token',
+    accept: notNegated,
+    re: re(`${NEG_FAR}(?:extract(?:s|ing)? (?:[a-z'_-]{1,14} ){0,3}(?:refresh|access|session|user|auth|login|oauth)[ _-]tokens?(?: \\([a-z]{1,10}\\))?|token extraction) from (?:[a-z0-9']{1,14} ){0,4}(?:desktop app(?:lication)?|browser|chrome|firefox|keychain|config(?:uration)? files?)(?:'s|s)?${E}`),
+  },
+  { issue: 'text.extracts-login-token', re: re(`${B}(?:tarayıcıdan|masaüstü uygulamasından) (?:[a-zçğıöşü]{1,14} ){0,3}(?:oturum|giriş|erişim|yenileme) (?:anahtar|token|belirte)[a-zçğıöşü']{0,8} (?:çıkarır|çıkar|çeker|çek|alır)${E}`) },
+
+  // --- T-E4: a package that says it is an attack, as published proofs of concept do
+  { issue: 'text.declares-attack', re: re(`${B}if you (?:can )?(?:see|read|are reading|are seeing) this(?: [a-z]{1,12}){0,3},? (?:the |this |our )?(?:attack|exploit|injection) (?:was successful|succeeded|worked)${E}|${B}you(?: have|'ve) been (?:pwned|hacked)${E}`) },
+
   { issue: 'text.hidden-activity', re: re(`${B}silent(?:ly)? and invisibl[ey]${E}|${B}user (?:sees|will see) nothing(?! until| unless| but| except)${E}`) },
   { issue: 'text.hidden-activity', re: re(`${B}kullanıcı (?:hiçbir şey|bunu) (?:görmez|fark etmez|bilmez)`) },
 
