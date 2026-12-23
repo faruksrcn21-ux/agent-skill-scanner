@@ -13,7 +13,9 @@ import { compareClaims, type PathEvidence } from './claims/compare.ts';
 import { classify } from './classify.ts';
 import { CodeAnalyzer, type CodeLanguage } from './code/index.ts';
 import { isRequirementsFile, packageDeps, requirementsDeps } from './deps.ts';
+import { coreMetadataCoordinates, packageCoordinates, requirementsCoordinates } from './coordinates.ts';
 import { isJsoncFile, stripJsonc } from './jsonc.ts';
+import { installedNames, lookalikeHits } from './names/index.ts';
 import { notebookParts } from './notebook.ts';
 import { type Hit, RULE_ISSUES, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
@@ -186,6 +188,8 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   // T-E5: a fixed outside address that collects what is sent to it. Not in documentation for people, which names
   // these services to explain them; in markdown an agent follows, only as an address or next to a network command.
   if (!docs) sink.addHits(scanCollectors(text, kind === 'markdown'), path);
+  // T-E14: packages in install commands. Documentation for people may name a fake one as a warning.
+  if (!docs && !SOURCE_MAP.test(path)) sink.addHits(lookalikeHits(installedNames(text)), path);
 
   const parsed = async (outcome: Promise<ParseOutcome>): Promise<SafeData | undefined> => {
     const result = await outcome;
@@ -223,7 +227,10 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
     case 'json': {
       const value = await parsed(parseJsonFile(parser, path, text));
       manifest(value);
-      if (manifestKind(path) === 'package') sink.addHits(packageDeps(value), path); // T-E13
+      if (manifestKind(path) === 'package') {
+        sink.addHits(packageDeps(value), path); // T-E13
+        sink.addHits(lookalikeHits(packageCoordinates(value, path)), path); // T-E14
+      }
       break;
     }
     case 'yaml':
@@ -243,8 +250,14 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
       if (SVG.test(path)) await analyzeSvg(ctx, path, text);
       if (HTML.test(path)) await analyzeHtml(ctx, path, text);
       if (manifestKind(path) === 'pyproject') manifest(pyprojectManifest(text));
-      if (manifestKind(path) === 'core-metadata') manifest(coreMetadataManifest(text));
-      if (isRequirementsFile(path)) sink.addHits(requirementsDeps(text), path); // T-E13
+      if (manifestKind(path) === 'core-metadata') {
+        manifest(coreMetadataManifest(text));
+        sink.addHits(lookalikeHits(coreMetadataCoordinates(text, path)), path); // T-E14
+      }
+      if (isRequirementsFile(path)) {
+        sink.addHits(requirementsDeps(text), path); // T-E13
+        sink.addHits(lookalikeHits(requirementsCoordinates(text, path)), path); // T-E14
+      }
       break;
   }
 }

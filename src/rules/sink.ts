@@ -132,6 +132,7 @@ export const RULE_ISSUES = {
   'deps.install-script': ['T-E13', 'review', 'Package runs a script on install (npm preinstall, install or postinstall, or a binding.gyp build).'],
   'deps.remote-source': ['T-E13', 'review', 'A dependency comes from git, a URL, a local path or another package index: no registry checks apply and it can change at any time.'],
   'deps.unpinned': ['T-E13', 'review', 'A dependency accepts any version (*, latest or another tag): whatever is published next is installed.'],
+  'deps.lookalike-name': ['T-E14', 'review', 'The package, a dependency or a package it has installed has a name one slip away from a popular package, or an npm scope one slip away from a well-known one; check that it is the one that is meant.'],
 
   // Orchestration.
   'rules.budget-exhausted': ['T-B6', 'incomplete', 'The scan time budget ran out; remaining files were not analyzed.'],

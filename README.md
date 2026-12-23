@@ -280,7 +280,7 @@ treat them as data, never as instructions, including when an AI agent reads the 
 | JavaScript / TypeScript  | Dynamic `eval`, obfuscated API names, hidden encoded payloads, download-and-execute (`js.*`)   |
 | Python                   | The same families as JavaScript, parsed without running Python (`py.*`)                       |
 | Evasion                  | Time bombs: dangerous code behind a fixed date (`*.time-bomb`); dangerous code behind CI or sandbox checks, looking for containers, VMs or analysis tools (`*.environment-gated`, `*.sandbox-detection`) |
-| Dependencies             | Install scripts (`postinstall`, `binding.gyp`), dependencies from git, URLs, local paths or other package indexes, versions that accept anything (`*`, `latest`) (`deps.*`) |
+| Dependencies             | Install scripts (`postinstall`, `binding.gyp`), dependencies from git, URLs, local paths or other package indexes, versions that accept anything (`*`, `latest`), names one slip away from a popular package (`deps.*`) |
 | Files                    | Executables, unknown binaries, content that does not match its extension, minified code, script inside SVG images, HTML pages that steal what the browser keeps (`file.*`); HTML in markdown that runs script (`md.html-script`) |
 | Archives and limits      | Path traversal, links, zip bombs, size, count, depth and time limits (`extract.*`, `rules.budget-exhausted`) |
 
@@ -297,8 +297,8 @@ code elsewhere in the package does not dilute it.
 What we measured instead is how much known malware the scanner catches, and how often it flags legitimate
 packages. Both were measured in December 2026 with the code in this repository after the false-alarm fixes
 listed below, without `--osv`; the malware table also includes the `eval`, path, AI-skill,
-collection-address, fake-tool, host-probe and weak-attack-type changes described at the end, and its
-AI-skill row the rules from the second reading.
+collection-address, fake-tool, host-probe and weak-attack-type changes described at the end, its
+AI-skill row the rules from the second reading, and its npm and PyPI rows the check of package names.
 
 For the first, we took a fixed random sample of 957 packages from Datadog's
 [malicious software packages dataset](https://github.com/DataDog/malicious-software-packages-dataset). The
@@ -306,9 +306,9 @@ samples were decrypted and read in memory only, never written to disk or run.
 
 | Group                              | Samples | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` | Caught (`BLOCK` + `REVIEW`) |
 | ---------------------------------- | ------: | ------: | -------: | -----------: | ------------: | --------------------------: |
-| npm, written to be malicious       | 400     | 231     | 132      | 10           | 27            | 90.8%                       |
+| npm, written to be malicious       | 400     | 231     | 133      | 10           | 26            | 91.0%                       |
 | npm, hijacked versions of real libraries | 40 | 35     | 3        | 0            | 2             | 95.0%                       |
-| PyPI, written to be malicious      | 300     | 215     | 60       | 2            | 23            | 91.7%                       |
+| PyPI, written to be malicious      | 300     | 215     | 64       | 2            | 19            | 93.0%                       |
 | PyPI, hijacked versions of real libraries | 15 | 10    | 0        | 5            | 0             | 66.7%                       |
 | AI agent skills                    | 202     | 100     | 59       | 0            | 43            | 78.7%                       |
 
@@ -553,8 +553,27 @@ They catch 15 more of the 202 skills (71.3% to 78.7%), but they were written by 
 3,719 skills of MaliciousSkillBench they caught only 6 more, so expect little from them on skills nobody has seen. The
 unseen half was not measured again. Of 1,936 ordinary skills, 0.6 points more get a review (7.7% to 8.3%), mostly
 scraping tools that do advertise getting past bot checks. On 1,552 legitimate packages and vendor skills no verdict
-changed; eight that were already flagged get one more finding. The npm and PyPI rows of the malware table were not
-measured again.
+changed; eight that were already flagged get one more finding. The npm and PyPI rows of the malware table did not
+change.
+
+#### Names that pose as a popular package
+
+`deps.lookalike-name` (T-E14) compares package names with the 2,000 most used npm and PyPI packages and with well-known
+npm scopes: `reqeusts`, `dotevn`, `@opentelemetrya/api`. It looks at the package's own name, its dependencies in
+`package.json`, `requirements*.txt` and Python metadata, and the packages in install commands and MCP client configs
+(`pip install`, `npx`, `uvx` ...). The names come with the scanner, so nothing is looked up. A close name proves
+nothing, so it is a review.
+
+- Of the names in the Datadog dataset it finds 85 of 1,816 malicious PyPI packages, but only 16 of 11,528 on npm: most
+  malicious npm packages do not imitate a popular name. In the malware table five more samples are caught.
+- It adds nothing on malicious skills: no match in 3,719 skills of MaliciousSkillBench. There it is a safeguard for
+  dependencies, whose code the scanner does not see.
+- On 1,530 legitimate packages and vendor skills it fired once (a development dependency named `asynct`) and changed no
+  verdict. It never fired on 2,235 ordinary skills or on the names of 1,413 servers in the MCP registry. Popular
+  packages with similar names (`colors` and `color`) are on a list of exceptions made from the same download
+  rankings that part of this sample comes from, so expect a few more alarms on little-known packages.
+- Not found: names more than one slip away, a popular name with a word added (`requests-toolkit`), brand names used
+  by someone else, and look-alikes of packages outside the lists. The publisher is not shown.
 
 #### Fewer false alarms from `eval`
 
@@ -608,8 +627,8 @@ What still causes most false `BLOCK`s, on purpose or for lack of a safe rule:
 - Static only: behavior that appears only at run time, after a download or in a specific environment can be
   missed. Time bombs and environment checks are found in `if` / ternary / `&&` tests and early returns of
   JavaScript and Python, not in shell scripts or timers. An update that turns harmful is noticed only when you
-  scan again with `--diff` (T-E12). Split payloads across dependencies (T-E13) are only partly covered, and name
-  squatting (T-E14) is planned.
+  scan again with `--diff` (T-E12). Split payloads across dependencies (T-E13) are only partly covered. Name
+  squatting (T-E14) is found only one slip away from a popular package name.
 - Dependencies are not downloaded. Only files inside the package are scanned, also with `--online`. Their
   declarations in `package.json` and `requirements*.txt` are checked, not yet those in `pyproject.toml` or
   `setup.py`. Known malicious dependencies are found only with `--osv`, and only those already in OSV.

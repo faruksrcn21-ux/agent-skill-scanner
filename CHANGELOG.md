@@ -2,6 +2,16 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Unreleased
+
+### Added
+
+- Names that pose as a popular package (T-E14): the review `deps.lookalike-name` for a name one slip away from one of
+  the 2,000 most used npm or PyPI packages or from a well-known npm scope. It covers the package's own name, its
+  dependencies, and the packages in install commands and MCP client configs. The names come with the scanner; nothing
+  is looked up. Five more samples of the malware table are caught (npm 90.8% to 91.0%, PyPI 91.7% to 93.0%). On 1,530
+  legitimate packages and skills it fired once and changed no verdict.
+
 ## 0.3.0 — 2026-12-23
 
 ### Added
