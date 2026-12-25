@@ -79,6 +79,54 @@ describe('buildReport', () => {
   });
 });
 
+// T-E15: a reader must see at once whether a BLOCK comes from a dangerous pattern or from risky behavior the
+// description leaves out. The split explains the verdict; it never lowers it (rule 4).
+describe('why a package is blocked (T-E15)', () => {
+  const undeclared = (over: Partial<Finding> = {}) =>
+    finding({ code: 'claims.undeclared-persistence', threatId: 'T-E15', message: 'Sets up persistence nobody mentioned.', ...over });
+
+  it('names undeclared behavior, says what to do, and keeps the verdict and exit code', () => {
+    const r = report([undeclared()]);
+    expect(r).toMatchObject({ verdict: 'BLOCK', exit_code: 2, block_reasons: ['undeclared-behavior'] });
+    const out = renderText(r, { color: false });
+    expect(out).toContain('Verdict:  BLOCK (high-severity findings: do not install)');
+    expect(out).toContain('Why:      undeclared behavior (1)');
+    expect(out).toContain('does not mention');
+    expect(out).toContain('real malware');
+    expect(out).toContain('ask the author');
+  });
+
+  it('names a dangerous pattern without the advice about descriptions', () => {
+    const r = report([finding()]);
+    expect(r.block_reasons).toEqual(['dangerous-pattern']);
+    const out = renderText(r, { color: false });
+    expect(out).toContain('Why:      dangerous pattern (1)');
+    expect(out).not.toContain('undeclared behavior');
+    expect(out).not.toContain('ask the author');
+  });
+
+  it('puts the dangerous pattern first when both are there, whatever the order of the findings', () => {
+    const r = report([undeclared(), undeclared({ code: 'claims.undeclared-secrets' }), finding()]);
+    expect(r.block_reasons).toEqual(['dangerous-pattern', 'undeclared-behavior']);
+    expect(renderText(r, { color: false })).toContain('Why:      dangerous pattern (1), undeclared behavior (2)');
+  });
+
+  it('counts a block of an unknown kind as a dangerous pattern', () => {
+    expect(report([finding({ code: 'extract.path-traversal' })]).block_reasons).toEqual(['dangerous-pattern']);
+    expect(report([finding({ code: 'something.new' })]).block_reasons).toEqual(['dangerous-pattern']);
+  });
+
+  it('gives no reason when nothing blocks', () => {
+    const r = report([undeclared({ severity: 'review', code: 'claims.undeclared-network' })]);
+    expect(r).toMatchObject({ verdict: 'REVIEW', block_reasons: [] });
+    expect(renderText(r, { color: false })).not.toContain('Why:');
+  });
+
+  it('never calls undeclared behavior harmless', () => {
+    expect(renderText(report([undeclared()]), { color: false })).not.toMatch(/\b(?:safe|clean|harmless|legitimate|false alarm)\b/i);
+  });
+});
+
 describe('renderJson', () => {
   it('is valid JSON with no raw control, bidi or line separator characters (T-G2)', () => {
     const r = report([finding({ untrustedExcerpt: HOSTILE, untrustedLocation: HOSTILE })]);

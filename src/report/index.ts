@@ -29,6 +29,12 @@ export interface Changes {
   readonly newFindings: ReadonlySet<number>;
 }
 
+/**
+ * Why a package is blocked (T-E15): a dangerous pattern in what it holds, or risky behavior that its description
+ * leaves out. It only explains the verdict and never lowers it (rule 4).
+ */
+export type BlockReason = 'dangerous-pattern' | 'undeclared-behavior';
+
 export interface ReportFinding {
   readonly code: string;
   readonly threat_id: string;
@@ -49,6 +55,8 @@ export interface ScanReport {
   readonly label: string;
   readonly exit_code: 0 | 1 | 2 | 3;
   readonly counts: Readonly<Record<Severity, number>>;
+  /** The kinds of block findings, the dangerous pattern first; empty when nothing blocks. */
+  readonly block_reasons: readonly BlockReason[];
   readonly findings: readonly ReportFinding[];
   /** Only in a comparison with a lock (T-E12). */
   readonly changes?: {
@@ -64,6 +72,24 @@ export interface ScanReport {
 
 const NOTICE = `Fields named untrusted_* are ${UNTRUSTED_LABEL}.`;
 const NO_FINDINGS_NOTE = 'No findings at this analysis depth. This is not a guarantee: static analysis can miss behavior.';
+
+const REASONS: readonly BlockReason[] = ['dangerous-pattern', 'undeclared-behavior'];
+const REASON_TEXT: Readonly<Record<BlockReason, string>> = { 'dangerous-pattern': 'dangerous pattern', 'undeclared-behavior': 'undeclared behavior' };
+const UNDECLARED_ADVICE = [
+  '          Undeclared behavior: the package does something risky that its description does not mention.',
+  '          An author may have left it out, but real malware is caught this way too. Read the places marked',
+  '          claims.* below, and ask the author to describe or remove the behavior before you install.',
+];
+
+/** Only the claim comparison yields undeclared behavior; a block of any other or unknown kind is a dangerous pattern. */
+const reasonOf = (code: string): BlockReason => (code.startsWith('claims.') ? 'undeclared-behavior' : 'dangerous-pattern');
+
+function reasonLines(report: ScanReport): string[] {
+  if (report.block_reasons.length === 0) return [];
+  const blocks = report.findings.filter((f) => f.severity === 'block');
+  const parts = report.block_reasons.map((r) => `${REASON_TEXT[r]} (${blocks.filter((f) => reasonOf(f.code) === r).length})`);
+  return [`Why:      ${parts.join(', ')}`, ...(report.block_reasons.includes('undeclared-behavior') ? UNDECLARED_ADVICE : [])];
+}
 
 function toReportFinding(f: Decision['findings'][number]): ReportFinding {
   const out: { -readonly [K in keyof ReportFinding]: ReportFinding[K] } = {
@@ -90,6 +116,7 @@ export function buildReport(decision: Decision, target: { readonly path: string;
     label: decision.label,
     exit_code: decision.exitCode,
     counts: { ...decision.counts },
+    block_reasons: REASONS.filter((r) => decision.findings.some((f) => f.severity === 'block' && reasonOf(f.code) === r)),
     findings: decision.findings.map((f, i) => {
       const out = toReportFinding(f);
       return changes === undefined || f.layer === 'lock' ? out : { ...out, new_since_lock: changes.newFindings.has(i) };
@@ -142,6 +169,7 @@ export function renderText(report: ScanReport, options: { readonly color: boolea
     `Target:   ${report.target.path}${report.target.kind === null ? '' : ` (${report.target.kind})`}`,
     `Verdict:  ${paint(makeVisible(report.label), VERDICT_COLOR[report.verdict])}`,
     `Findings: ${block} block, ${incomplete} incomplete, ${review} review`,
+    ...reasonLines(report),
     ...changeLines(report.changes),
     '',
   ];

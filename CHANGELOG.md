@@ -11,6 +11,8 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   dependencies, and the packages in install commands and MCP client configs. The names come with the scanner; nothing
   is looked up. Five more samples of the malware table are caught (npm 90.8% to 91.0%, PyPI 91.7% to 93.0%). On 1,530
   legitimate packages and skills it fired once and changed no verdict.
+- A `BLOCK` report says why (T-E15): a dangerous pattern, or risky behavior that the description does not mention, with
+  what to do about it. The JSON report has it as `block_reasons`. Verdicts and exit codes stay the same.
 
 ### Changed
 
