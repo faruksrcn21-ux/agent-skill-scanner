@@ -55,9 +55,10 @@ npx @qamarlynx/agent-skill-scanner <path>
 
 Installed globally, the command is `agent-skill-scanner`.
 
-Releases are published only from the GitHub Actions release workflow, with an npm provenance attestation that
-links each version to its commit. The package has no install scripts. To check the signatures of what you
-installed: `npm audit signatures`.
+The package has no install scripts. The package file on a GitHub release is built from the tagged commit and uploaded
+by hand; compare its SHA-256 with the one in the release notes. npm versions are published only from the GitHub Actions
+release workflow, with a provenance attestation that links each version to its commit; for those,
+`npm audit signatures` checks the signatures of what you installed.
 
 From source:
 
