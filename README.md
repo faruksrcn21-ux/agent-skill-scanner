@@ -361,14 +361,15 @@ that are published on npm or PyPI, and 150 skills published by the companies the
 Microsoft, Hugging Face, Cloudflare, Stripe, Vercel, Google, Supabase). The packages were measured again on 22
 December 2026, at the versions published that day, and we reviewed every one of the 56 `BLOCK`s: none was
 malware. The table includes the host-probe and `eval` changes described at the end: two PyPI packages went
-from `BLOCK` to `REVIEW` and one MCP server from `REVIEW` to `BLOCK`. The MCP server row is from 24 December, after
-[Fewer false alarms on MCP servers](#fewer-false-alarms-on-mcp-servers); it was 12.5% `BLOCK` before.
+from `BLOCK` to `REVIEW` and one MCP server from `REVIEW` to `BLOCK`. The MCP server row is from 25 December, after
+[Fewer false alarms on MCP servers](#fewer-false-alarms-on-mcp-servers) and the section after it; it was 12.5% `BLOCK`
+before.
 
 | Group                               | Packages | `BLOCK` | `REVIEW` | `INCOMPLETE` | `NO FINDINGS` |
 | ----------------------------------- | -------: | ------: | -------: | -----------: | ------------: |
 | Popular npm packages                | 200      | 4.5%    | 31.0%    | 4.0%         | 60.5%         |
 | Popular PyPI packages               | 200      | 10.5%   | 41.0%    | 9.0%         | 39.5%         |
-| MCP servers from the official registry | 200   | 10.5%   | 52.5%    | 2.5%         | 34.5%         |
+| MCP servers from the official registry | 200   | 10.0%   | 53.0%    | 2.5%         | 34.5%         |
 | Skills published by vendors         | 150      | 0.7%    | 11.3%    | 0.0%         | 88.0%         |
 
 Side by side with the malware above, `BLOCK` is the meaningful signal. For AI skills it separates well
@@ -650,6 +651,20 @@ so we could not tell what it does.
 This is not the same split as the `Why` line: a program that is downloaded and run counts there as a dangerous
 pattern. Of the 28, 9 block only for undeclared behavior, 12 only for a dangerous pattern and 7 for both. Undeclared
 behavior is no weaker sign: 23 of the 491 npm and PyPI malware samples that get a `BLOCK` get it for that alone.
+
+Five of the 8 misreadings are now a review, and the new sample is at 23 `BLOCK`s of 300 (7.7%, from 9.3%). The rules were
+changed after reading this sample, so this is no longer a fair number for servers we have not seen:
+
+- a regex that removes bidi controls or emoji selectors, with only a short replacement and closing brackets after it;
+- a config file name shown as text on a web page (`children` of a `jsx` call) by a file that loads no file or process module;
+- a list of key files that the code uses only to refuse them (`if (KEYS.includes(name)) throw ...`);
+- a made-up `webhook.site` address (`/test-...`) in an example data file;
+- an install command in the text of a program that ends in a blank to fill in (`<client>`): no shell runs it as written.
+
+Three still block on purpose, because malware looks the same there: a server that picks the tokens out of its environment
+(to remove them from an error message), one that runs code put together from constants the scan cannot compute, and a
+security scanner that carries the attack patterns it looks for. No finding changed on the 4,676 malicious samples named
+above.
 
 #### Fewer `INCOMPLETE` results
 

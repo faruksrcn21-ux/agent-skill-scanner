@@ -19,11 +19,11 @@ import { installedNames, lookalikeHits } from './names/index.ts';
 import { notebookParts } from './notebook.ts';
 import { type Hit, RULE_ISSUES, RuleSink } from './sink.ts';
 import { scanInstallers } from './text/installer.ts';
-import { scanCollectors } from './text/collectors.ts';
+import { scanCollectors, withoutExampleAddresses } from './text/collectors.ts';
 import { scanInstructions } from './text/instructions.ts';
 import { scanExecutableFrontmatter, scanMarkdown } from './text/markdown.ts';
 import { blankTemplates, fillTemplates, htmlScripts, sendsFromBrowser, stealsFromBrowser, svgScripts } from './text/markup.ts';
-import { scanShell, withoutShellComments } from './text/shell.ts';
+import { scanShell, withoutBlankCommands, withoutShellComments } from './text/shell.ts';
 import { scanSystem } from './text/system.ts';
 import { scanUnicode } from './text/unicode.ts';
 
@@ -181,7 +181,10 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   const docs = isDocumentation(path, kind);
   // T-E4: a comment of a shell script never runs. What only comments hold is a review; the rest is judged first.
   if (kind === 'shell' && !docs) sink.addHits(scanShell(withoutShellComments(text)), path);
-  sink.addHits(scanShell(text), path, 0, docs ? 'docs' : kind === 'shell' ? 'comment' : undefined);
+  // T-E4: in code, a command that ends in a blank to fill in cannot run as written: what only it holds is a review.
+  const code = kind === 'js' || kind === 'python';
+  if (code) sink.addHits(scanShell(withoutBlankCommands(text)), path);
+  sink.addHits(scanShell(text), path, 0, docs ? 'docs' : kind === 'shell' ? 'comment' : code ? 'blank' : undefined);
   // T-E4, T-E5, T-E13: documentation names these addresses and commands to explain them, so there only what blocks is kept, as a review.
   sink.addHits(docs ? scanSystem(text).filter((h) => RULE_ISSUES[h.issue][1] === 'block') : scanSystem(text), path, 0, docs ? 'docs' : undefined);
   // T-E4: programs fetched and run by hand. Prose only: code that opens a protected archive, as zip libraries do,
@@ -189,7 +192,10 @@ async function analyzeFile(file: ExtractedFile, ctx: Context): Promise<void> {
   if (!isCode && !SOURCE_MAP.test(path)) sink.addHits(scanInstallers(text), path, 0, docs ? 'docs' : undefined);
   // T-E5: a fixed outside address that collects what is sent to it. Not in documentation for people, which names
   // these services to explain them; in markdown an agent follows, only as an address or next to a network command.
-  if (!docs) sink.addHits(scanCollectors(text, kind === 'markdown'), path);
+  // Made-up addresses in example data are judged last, as a review.
+  const real = withoutExampleAddresses(path, text);
+  if (real !== undefined) sink.addHits(scanCollectors(real), path);
+  if (!docs) sink.addHits(scanCollectors(text, kind === 'markdown'), path, 0, real === undefined ? undefined : 'example');
   // T-E14: packages in install commands. Documentation for people may name a fake one as a warning.
   if (!docs && !SOURCE_MAP.test(path)) sink.addHits(lookalikeHits(installedNames(text)), path);
 

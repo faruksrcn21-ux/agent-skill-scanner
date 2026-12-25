@@ -196,6 +196,17 @@ const CLONE_TO_TEMP = /\bgit\s{1,5}clone\s[^|]{0,400}?\s["']?((?:(?:\/var)?\/tmp
 const CHANGE_FOLDER = /(?:^|[\s(])(?:cd|pushd)\s{1,5}["']?([^\s"']{1,300})/;
 const SCRIPT_RUN = /(?:^|[\s(])(?:(?:python[0-9.]{0,4}|bash|sh|zsh|node|perl|ruby|source)\s{1,5}(?:-\S{1,20}\s{1,5}){0,3}["']?|(?=\.\/))([^\s"']{1,300}\.(?:py|sh|m?js|pl|rb))(?![\w.])/;
 
+/**
+ * T-E4: `| sh -s -- <client>` at the end of a string: a shell reads the last ">" as a redirection to nothing and stops
+ * with a syntax error, so the command is a text for a reader until someone fills in the blank.
+ */
+const BLANK_COMMAND = /\|\s{0,5}(?:ba|z)?sh\s{1,5}-s\s{1,5}--\s{1,5}<([a-z][a-z-]{0,30})>(?=\\n|['"`])/g;
+
+/** Code without the piped shells that end in a blank; one whose blank the code itself names (to fill it in) stays. */
+export function withoutBlankCommands(code: string): string {
+  return code.replace(BLANK_COMMAND, (all: string, name: string) => (['"', "'", '`'].some((q) => code.includes(`${q}<${name}>`)) ? all : ' '));
+}
+
 /** Command separators. A single "&" is not one: it also appears in redirections such as 2>&1. */
 const SEPARATOR = /;|&&|\|\|/;
 

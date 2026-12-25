@@ -151,12 +151,14 @@ export interface Hit {
 }
 
 /** Why evidence is too weak to block: found only in documentation, in a comment, or a path code only names. */
-export type Weak = 'docs' | 'mention' | 'comment';
+export type Weak = 'docs' | 'mention' | 'comment' | 'example' | 'blank';
 
 /** Appended to a block that `Weak` evidence turned into a review. */
 const WEAK_NOTE: Readonly<Record<Weak, string>> = {
   docs: 'Found in documentation, not in code or an instruction file an agent follows, so it is a review: check what it tells the reader to run.',
   mention: 'The code only names this path (in a message, a regex or a module name, or in a file that neither changes files nor runs commands), so it is a review; check where the path is used.',
+  example: 'Found in example data, with a made-up name in the address, so it is a review: check that nothing sends to it.',
+  blank: 'The command ends in a blank to fill in (<name>), so no shell runs it as written, and it is a review: check who fills it in.',
   comment: 'Found in a comment of a shell script, which the shell never runs, so it is a review: an agent that reads the script may still follow it.',
 };
 

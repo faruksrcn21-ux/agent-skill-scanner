@@ -20,6 +20,9 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
   300 servers never read before, and from 13.0% to 10.0% of the 400 we studied. No verdict changed on 4,676 malicious
   samples. The README lists each fix: code generators (zod among them), modules loaded by a fixed name, private temporary
   folders, `Deno.env.toObject()`, error messages, comments in shell scripts and flag emoji.
+- Five more misreadings on MCP servers are a review (T-E4, T-E5, T-E6, T-E15): regexes that remove invisible characters,
+  a config file name shown on a page, a list of key files the code refuses, made-up addresses in example data, and an
+  install command that ends in a blank to fill in. No finding changed on the same malicious samples.
 
 ### Fixed
 

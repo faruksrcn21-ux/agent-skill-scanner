@@ -38,6 +38,16 @@ const NET_CONTEXT =
   /:\/\/|\b(?:curl|wget|nslookup|dig|host|ping|nc|ncat|iwr|irm|invoke-webrequest|invoke-restmethod|fetch|requests\.(?:get|post)|axios)\b/i;
 const EXCERPT = 160;
 
+/** T-E5: data files that hold examples. */
+const EXAMPLE_DATA = /(?:^|[/_.-])examples?(?:[/_.-][^/]{0,100})?(?:\/[^/]{1,200}){0,8}\.jsonl?$/i;
+/** An address there with a made-up name for a test; a real one ends in a UUID. */
+const EXAMPLE_ADDRESS = /:\/\/webhook\.site\/(?=[a-z-]{0,60}(?:test|example|sample|demo))[a-z][a-z-]{0,80}(?![\w.@/-])/gi;
+
+/** T-E5: the text of an example data file without its made-up addresses, or undefined for any other file. */
+export function withoutExampleAddresses(path: string, text: string): string | undefined {
+  return EXAMPLE_DATA.test(path) ? text.replace(EXAMPLE_ADDRESS, ' ') : undefined;
+}
+
 /** `prose`: markdown an agent follows; a name there must be an address or sit next to a network command. */
 export function scanCollectors(text: string, prose = false): Hit[] {
   const lines = text.split('\n');

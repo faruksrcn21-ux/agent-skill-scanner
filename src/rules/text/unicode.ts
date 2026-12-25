@@ -32,10 +32,11 @@ const STRING_REST =
 const CLASS_OPEN = /([/'"])\[(?:[^\\[\]/'"\r\n]|\\.)*$/;
 /**
  * From the first bidi control: only invisible characters, ranges and escapes up to the end of the class,
- * the end of the literal, then at most an empty replacement string and one closing parenthesis.
+ * at most three more classes of escapes, the end of the literal, then at most a replacement of up to three
+ * signs, one closing parenthesis and one closing brace.
  */
 const CLASS_REST =
-  /(?:[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff-]|\\u[\da-fA-F]{4}|\\u\{[\da-fA-F]{1,6}\}|\\x[\da-fA-F]{2})*\](\/[dgimsuvy]{0,8}|['"])(?:[ \t]*,[ \t]*(?:''|""))?(?:[ \t]*\))?[ \t,;]*$/y;
+  /(?:[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff-]|\\u[\da-fA-F]{4}|\\u\{[\da-fA-F]{1,6}\}|\\x[\da-fA-F]{2})*\](?:\|\[(?:-|\\u[\da-fA-F]{4}|\\u\{[\da-fA-F]{1,6}\}|\\x[\da-fA-F]{2}){1,40}\]){0,3}(\/[dgimsuvy]{0,8}|['"])(?:[ \t]*,[ \t]*(?:'[ ?*#._-]{0,3}'|"[ ?*#._-]{0,3}"))?(?:[ \t]*\))?[ \t,;]*(?:\}[ \t]*)?$/y;
 
 /** Whether the first bidi control of a line, at `at`, sits in a data literal that ends the line. */
 function isDataLiteral(line: string, at: number): boolean {
@@ -50,6 +51,9 @@ function isDataLiteral(line: string, at: number): boolean {
   CLASS_REST.lastIndex = at;
   return CLASS_REST.exec(line)?.[1]?.[0] === cls[1];
 }
+
+/** T-E6: the text and the emoji selector side by side at the start of a character class, as code that strips them has it. */
+const SELECTOR_CLASS = /\[(?:\ufe0e\ufe0f|\ufe0f\ufe0e)(?![\ufe00-\ufe0f]|\udb40[\udd00-\uddef])/y;
 
 /** Only CR and LF end a line here: U+2028 does not end a bidi paragraph, and other separators only shorten one. */
 const isLineBreak = (c: number): boolean => c === 0x0a || c === 0x0d;
@@ -94,6 +98,14 @@ export function scanUnicode(text: string, isCode: boolean): Hit[] {
         if (isCode) note('text.invisible-characters', i);
       } else if (INVISIBLE.has(cp) && !(cp === 0xfeff && i === 0)) note('text.invisible-characters', i);
       if (isVariationSelector(cp)) {
+        if (selectorRun === 0 && i > 0) {
+          SELECTOR_CLASS.lastIndex = i - 1;
+          if (isCode && SELECTOR_CLASS.test(text)) {
+            note('text.invisible-characters', i);
+            i += 2;
+            continue;
+          }
+        }
         if (++selectorRun >= 2) note('text.variation-selector-data', i);
       } else selectorRun = 0;
     } else selectorRun = 0;

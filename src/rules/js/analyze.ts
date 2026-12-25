@@ -226,6 +226,8 @@ const MAX_PURE_NODES = 300;
 const MAX_LOCAL_LOADS = 40;
 /** Errors of the language: their argument is a message, nothing opens it (T-E15). */
 const BUILTIN_ERRORS: ReadonlySet<string> = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError']);
+/** Modules that open files or start programs, by the name a file loads them with (T-E15). */
+const FILE_OR_PROCESS = /^(?:node:)?(?:fs|fs\/promises|fs-extra|child_process|module|process)$/;
 const FS_MKDTEMP: ReadonlySet<string> = new Set(['mkdtemp', 'mkdtempSync']);
 const PATH_JOINS: ReadonlySet<string> = new Set(['join', 'resolve', 'posix.join', 'posix.resolve', 'win32.join', 'win32.resolve']);
 /** Joined path pieces are cut here; longer text is not a path. */
@@ -863,6 +865,8 @@ class Analysis {
     this.nodes = nodes;
     for (const n of nodes) this.collect(n);
     for (const [name, message] of this.errorTexts) if (!this.scope.isDeclared(name) && !this.scope.isAssigned(name)) this.markMessage(message);
+    this.markPageText(nodes);
+    this.markRefusals(nodes);
     for (const n of nodes) this.bindValues(n);
     for (const n of nodes) this.bindArguments(n);
     for (const n of nodes) this.findGates(n);
@@ -996,6 +1000,64 @@ class Analysis {
     for (let n = stack.pop(); n !== undefined; n = stack.pop()) {
       this.namedOnly.add(n);
       if (n.type === 'BinaryExpression' && text(n, 'operator') === '+') for (const side of [child(n, 'left'), child(n, 'right')]) if (side !== undefined) stack.push(side);
+    }
+  }
+
+  /**
+   * T-E15: `jsx('text', { children: 'claude_desktop_config.json' })` shows a name on a page. Only in a file that names no
+   * file or process module and does not define its own jsx.
+   */
+  private markPageText(nodes: readonly AstNode[]): void {
+    if (nodes.some((n) => n.type === 'StringLiteral' && FILE_OR_PROCESS.test(text(n, 'value') ?? ''))) return;
+    for (const n of nodes) {
+      if (n.type !== 'CallExpression') continue;
+      const callee = child(n, 'callee');
+      const fn = callee?.type === 'SequenceExpression' ? children(callee, 'expressions').at(-1) : callee;
+      const name = fn?.type === 'MemberExpression' && fn['computed'] !== true ? text(child(fn, 'property'), 'name') : undefined;
+      if (name !== 'jsx' && name !== 'jsxs') continue;
+      for (const p of children(children(n, 'arguments')[1], 'properties')) {
+        const value = child(p, 'value');
+        if (text(child(p, 'key'), 'name') === 'children' && (value?.type === 'StringLiteral' || value?.type === 'TemplateLiteral')) this.namedOnly.add(value);
+      }
+    }
+  }
+
+  /**
+   * T-E15: `if (KEY_FILES.includes(name) || ...) throw ...`: a list of credential files that the code refuses to touch.
+   * The list is a constant of the file, not exported, and every use of it is such a test; code that collects key files
+   * by the same list, or lets only them through, keeps the finding.
+   */
+  private markRefusals(nodes: readonly AstNode[]): void {
+    const tests = new Map<string, number>();
+    for (const n of nodes) {
+      if (n.type !== 'IfStatement' || child(n, 'alternate')) continue;
+      const then = child(n, 'consequent');
+      const body = then?.type === 'BlockStatement' ? children(then, 'body') : [then];
+      if (body.length !== 1 || body[0]?.type !== 'ThrowStatement') continue;
+      const stack = [child(n, 'test')];
+      for (let t = stack.pop(); t !== undefined; t = stack.pop()) {
+        if (t.type === 'LogicalExpression' && text(t, 'operator') === '||') stack.push(child(t, 'left'), child(t, 'right'));
+        const callee = t.type === 'CallExpression' ? child(t, 'callee') : undefined;
+        const list = child(callee, 'object');
+        if (list?.type !== 'Identifier' || callee?.['computed'] === true || text(child(callee, 'property'), 'name') !== 'includes') continue;
+        const name = text(list, 'name') ?? '';
+        tests.set(name, (tests.get(name) ?? 0) + 1);
+      }
+    }
+    if (tests.size === 0) return;
+    const uses = new Map<string, number>();
+    const exported = new Set<AstNode | undefined>();
+    for (const n of nodes) {
+      if (n.type === 'Identifier') uses.set(text(n, 'name') ?? '', (uses.get(text(n, 'name') ?? '') ?? 0) + 1);
+      if (n.type === 'ExportNamedDeclaration') for (const d of children(child(n, 'declaration'), 'declarations')) exported.add(d);
+    }
+    for (const n of nodes) {
+      const init = n.type === 'VariableDeclarator' && !exported.has(n) ? child(n, 'init') : undefined;
+      const name = text(child(n, 'id'), 'name') ?? '';
+      // One use is the declaration itself.
+      if (init?.type === 'ArrayExpression' && tests.has(name) && uses.get(name) === (tests.get(name) ?? 0) + 1) {
+        for (const e of children(init, 'elements')) if (e?.type === 'StringLiteral') this.namedOnly.add(e);
+      }
     }
   }
 

