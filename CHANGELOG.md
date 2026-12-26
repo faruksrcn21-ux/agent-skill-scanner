@@ -2,6 +2,15 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Unreleased
+
+### Changed
+
+- The README starts with a quick start: how to check a skill or an MCP server, and what to do with each verdict. The
+  measurements moved to [docs/detection-rate.md](docs/detection-rate.md).
+- Dependencies (T-H1): `@babel/parser` 8.1.8 and `web-tree-sitter` 0.27.3; for development `eslint` 10.17.0,
+  `typescript-eslint` 8.76.0 and `@types/node` 22.20.8.
+
 ## 0.3.1 — 2026-12-25
 
 ### Added
