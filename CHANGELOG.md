@@ -4,7 +4,17 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## Unreleased
 
+### Added
+
+- `--installed` also finds the MCP servers and skills of Claude Desktop, Codex, Cursor, VS Code, GitHub Copilot, Windsurf
+  and Devin, and the skills in `.agents/skills/`. A server that two programs share, or a skill linked into several folders,
+  is listed once. Projects that Codex knows are looked at too. The JSON report names the programs of each item
+  (`programs`).
+
 ### Changed
+
+- A server with a `cwd` or an `envFile` that can change which code is loaded is `INCOMPLETE`; before, both were ignored
+  (T-G6).
 
 - `--installed` prints a short list: one line with one reason for each package that has findings, the names of the others
   together, and what to do about each verdict. `--installed <name>` prints the full report of one. Verdicts, exit codes

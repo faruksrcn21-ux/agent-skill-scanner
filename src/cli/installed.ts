@@ -1,4 +1,4 @@
-// --installed: scans every skill, plugin and MCP server that Claude Code has on this computer. Packages are
+// --installed: scans every skill, plugin and MCP server of the agents and editors on this computer. Packages are
 // downloaded only with --online (T-D4); without it they are INCOMPLETE, never NO FINDINGS (T-G6). The overall
 // verdict is decided over the layers of all items together, so it is never lower than any of them (rule 4).
 import { decide, type LayerResult } from '../core/verdict/index.ts';
@@ -43,7 +43,7 @@ export async function scanInstalled(options: Options): Promise<InstalledReport |
     }
     all.push(...layers);
     const target = { path: shown.map((s) => s.path).join(', ') || (item.source ?? ''), kind: shown.length === 1 ? (shown[0]?.kind ?? null) : null };
-    reports.push({ kind: item.kind, untrustedName: item.untrustedName, report: buildReport(decide(layers), target) });
+    reports.push({ kind: item.kind, untrustedName: item.untrustedName, programs: item.programs, report: buildReport(decide(layers), target) });
   }
   return buildInstalledReport(decide(all), reports, findings);
 }

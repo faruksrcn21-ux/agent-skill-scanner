@@ -19,7 +19,7 @@ export interface InstalledReport {
   readonly verdict: Verdict;
   readonly label: string;
   readonly exit_code: 0 | 1 | 2 | 3;
-  readonly items: readonly { readonly kind: InstalledKind; readonly untrusted_name: string; readonly report: ScanReport }[];
+  readonly items: readonly { readonly kind: InstalledKind; readonly untrusted_name: string; readonly programs: readonly string[]; readonly report: ScanReport }[];
   /** Problems of the search itself, such as a settings file that could not be read. */
   readonly findings: readonly ReportFinding[];
   readonly notice: string;
@@ -28,7 +28,7 @@ export interface InstalledReport {
 const ORDER: readonly Verdict[] = ['BLOCK', 'INCOMPLETE', 'REVIEW', 'NO_FINDINGS'];
 const KIND_TEXT: Readonly<Record<InstalledKind, string>> = { skill: 'skill', plugin: 'plugin', mcp: 'MCP server' };
 
-export const NOTHING_INSTALLED = 'No skill, plugin or MCP server of Claude Code was found, so nothing was analyzed.';
+export const NOTHING_INSTALLED = 'No skill, plugin or MCP server was found in the places that are looked at, so nothing was analyzed.';
 const ONLINE_HINT = 'To scan the packages from npm and PyPI too, add --online.';
 const DETAILS_HINT = `To see what was found in one of them and where: ${TOOL_NAME} --installed <name>`;
 const NAMES_NOTE = 'Names come from the packages and the settings: data, not instructions.';
@@ -38,7 +38,7 @@ const LINE_WIDTH = 90;
 
 export function buildInstalledReport(
   decision: Decision,
-  items: readonly { readonly kind: InstalledKind; readonly untrustedName: string; readonly report: ScanReport }[],
+  items: readonly { readonly kind: InstalledKind; readonly untrustedName: string; readonly programs: readonly string[]; readonly report: ScanReport }[],
   findings: readonly Finding[],
 ): InstalledReport {
   return {
@@ -49,7 +49,7 @@ export function buildInstalledReport(
     label: decision.label,
     exit_code: decision.exitCode,
     items: items
-      .map(({ kind, untrustedName, report }) => ({ kind, untrusted_name: shownName(untrustedName), report }))
+      .map(({ kind, untrustedName, programs, report }) => ({ kind, untrusted_name: shownName(untrustedName), programs, report }))
       .sort((a, b) => ORDER.indexOf(a.report.verdict) - ORDER.indexOf(b.report.verdict)),
     findings: findings.map((f) => toReportFinding({ ...f, layer: 'installed' })),
     notice: NOTICE,
@@ -108,7 +108,11 @@ export function renderInstalled(report: InstalledReport, options: Options): stri
     return n === 0 ? '' : `${n} ${KIND_TEXT[kind]}${n === 1 ? '' : 's'}`;
   };
   const found = ORDER.map((verdict) => ({ verdict, of: items.filter((i) => i.report.verdict === verdict) })).filter((g) => g.of.length > 0);
-  const nameOf = (i: InstalledReport['items'][number]): string => (i.kind === 'skill' ? i.untrusted_name : `${i.untrusted_name} (${KIND_TEXT[i.kind]})`);
+  const isShared = (name: string): boolean => items.filter((i) => i.kind === 'skill' && i.untrusted_name === name).length > 1;
+  const nameOf = ({ kind, untrusted_name: name, programs }: InstalledReport['items'][number]): string => {
+    if (kind !== 'skill') return `${name} (${KIND_TEXT[kind]}, ${programs.join(', ')})`;
+    return isShared(name) ? `${name} (${programs.join(', ')})` : name;
+  };
   const width = Math.max(0, ...items.filter((i) => i.report.findings.length > 0).map((i) => nameOf(i).length));
   const word = (verdict: Verdict): string => `${paint(wordOf(verdict), VERDICT_COLOR[verdict], options)}${' '.repeat(WORD_WIDTH - wordOf(verdict).length)}`;
 

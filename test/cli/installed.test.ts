@@ -136,9 +136,14 @@ describe('--installed', () => {
     expect(r.out).toContain('Problems while looking for them');
   }, 30_000);
 
+  it('says whose skill it is when two have one name', async () => {
+    const r = await run({ 'home/.claude/skills/same/SKILL.md': CLEAN, 'home/.cursor/skills/same/SKILL.md': CLEAN, 'home/.cursor/skills/other/SKILL.md': CLEAN });
+    expect(r.out).toContain('\nNO FINDINGS  same (Claude Code), other, same (Cursor)\n');
+  }, 30_000);
+
   it('points to --online when a package was not downloaded', async () => {
     const r = await run({ 'work/.mcp.json': server(['-y', 'demo']) });
-    expect(r.out).toContain('INCOMPLETE   srv (MCP server)  Package was not downloaded and not analyzed\n');
+    expect(r.out).toContain('INCOMPLETE   srv (MCP server, Claude Code)  Package was not downloaded and not analyzed\n');
     expect(r.out).toContain('add --online');
   });
 
@@ -153,7 +158,7 @@ describe('--installed', () => {
 it('colors only the verdicts', () => {
   const decision = decide([]);
   const report = buildReport(decision, { path: 'p', kind: null });
-  const text = renderInstalled(buildInstalledReport(decision, [{ kind: 'skill', untrustedName: 'x', report }], []), { color: true });
+  const text = renderInstalled(buildInstalledReport(decision, [{ kind: 'skill', programs: ['Claude Code'], untrustedName: 'x', report }], []), { color: true });
   expect(text).toContain('\u001b[1m\u001b[35mINCOMPLETE\u001b[0m   x  ');
   expect(text.split('\u001b')).toHaveLength(4); // one verdict, three codes
 });
@@ -162,7 +167,7 @@ it('wraps the names without findings, and gives each other line one short reason
   const clean = buildReport(decide([{ layer: 'x', findings: [], complete: true }]), { path: 'p', kind: null });
   const names = Array.from({ length: 30 }, (_, i) => `skill-number-${i}`);
   const decision = decide([]);
-  const text = renderInstalled(buildInstalledReport(decision, names.map((untrustedName) => ({ kind: 'skill', untrustedName, report: clean })), []), { color: false });
+  const text = renderInstalled(buildInstalledReport(decision, names.map((untrustedName) => ({ kind: 'skill', programs: ['Claude Code'], untrustedName, report: clean })), []), { color: false });
   for (const line of text.split('\n')) expect(line.length).toBeLessThanOrEqual(110);
   for (const name of names) expect(text).toContain(name);
 });

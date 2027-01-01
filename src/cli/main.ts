@@ -49,8 +49,10 @@ and nothing is sent over the network unless one of the two options below asks fo
 With --online, a package can be downloaded from npm or PyPI and scanned: HTTPS to the
 registry, checked against the registry's published hash.
 
-With --installed, every skill, plugin and MCP server that Claude Code has on this computer is found
-and scanned: those of your account, of the current folder and of the projects Claude Code knows.
+With --installed, the skills and MCP servers of Claude Code, Claude Desktop, Codex, Cursor, VS Code,
+GitHub Copilot, Windsurf and Devin on this computer are found and scanned: those of your account, of
+the current folder and of the projects that Claude Code and Codex know. Of plugins and extensions,
+only those of Claude Code and Claude Desktop are found.
 MCP servers that come from npm or PyPI are only downloaded and scanned with --online. With a name
 from the list, the full report of that one is printed.
 
@@ -64,7 +66,7 @@ skill.lock.json <path> reports every file and finding that is new or changed sin
 lock outside the package: whoever can change it can hide a change.
 
 Options:
-  --installed    Scan what is installed for Claude Code, and print a short list
+  --installed    Scan what is installed for your agents, and print a short list
   --online       Allow downloading an npm: or pypi: target
   --osv          Look up the package and its dependencies in OSV (sends their names to api.osv.dev)
   --lock         Print a lock of the package as it is now

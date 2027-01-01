@@ -159,3 +159,44 @@ describe('remote servers and plugins', () => {
     expect(trace({ command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/../other/index.js'] }, { plugin: true })).toEqual({ issue: 'unknown-command' });
   });
 });
+
+describe('the folder a server starts in, and variables for a folder', () => {
+  const work = join(ROOT, 'work');
+  const folders = { '${workspaceFolder}': work, '${userHome}': ROOT };
+
+  it('takes a relative script from cwd, where the client honors it', () => {
+    const server = { command: 'node', args: ['s.js'], cwd: work };
+    expect(trace(server, { cwd: true })).toEqual({ script: join(work, 's.js') });
+    expect(trace({ ...server, cwd: '${workspaceFolder}/srv' }, { cwd: true, folders })).toEqual({ script: join(work, 'srv', 's.js') });
+    expect(trace(server, { base: ROOT })).toEqual({ issue: 'unknown-command' }); // it may or may not be used
+  });
+
+  it.each(['relative', '${OTHER}/x', '//host.example.invalid/share', 1, '%TEMP%'])('does not guess for cwd %j', (cwd) => {
+    expect(trace({ command: 'node', args: ['s.js'], cwd }, { cwd: true, base: ROOT, folders })).toEqual({ issue: 'unknown-command' });
+    expect(trace({ command: 'node', args: [join(ROOT, 's.js')], cwd }, { cwd: true })).toEqual({ script: join(ROOT, 's.js') });
+  });
+
+  it('does not take a registry package for certain when the server starts in a folder of its own', () => {
+    expect(trace({ command: 'npx', args: ['-y', 'server'], cwd: work }, { cwd: true })).toEqual({ issue: 'changed-source' });
+    expect(trace({ command: 'npx', args: ['-y', 'server'], cwd: work })).toEqual({ issue: 'changed-source' });
+  });
+
+  it('does not take the code for certain when a file holds more environment settings', () => {
+    expect(trace({ command: 'npx', args: ['-y', 'server'], envFile: '.env' })).toEqual({ issue: 'changed-source' });
+  });
+
+  it('puts the folder in for a variable only at the start and only where it is known', () => {
+    const at = (arg: string, context: LaunchContext) => trace({ command: 'node', args: [arg] }, context);
+    expect(at('${workspaceFolder}/a/s.js', { folders })).toEqual({ script: join(work, 'a', 's.js') });
+    expect(trace({ command: 'uv', args: ['--directory', '${workspaceFolder}', 'run', 's'] }, { folders })).toEqual({ folder: work });
+    for (const arg of ['${workspaceFolder}x/s.js', '${workspaceFolder}/${env:X}/s.js', 'a/${workspaceFolder}/s.js', '${other}/s.js']) expect(at(arg, { folders })).toEqual({ issue: 'unknown-command' });
+    expect(at('${workspaceFolder}/a/s.js', {})).toEqual({ issue: 'unknown-command' });
+  });
+
+  it('knows the files of a desktop extension and the type "local" of Copilot', () => {
+    expect(trace({ command: 'node', args: ['${__dirname}/server/index.js'] }, { plugin: true })).toEqual({ covered: true });
+    expect(trace({ command: 'node', args: ['${__dirname}/../x.js'] }, { plugin: true })).toEqual({ issue: 'unknown-command' });
+    expect(trace({ command: 'node', args: ['${__dirname}/server/index.js'] })).toEqual({ issue: 'unknown-command' });
+    expect(trace({ type: 'local', command: 'npx', args: ['server'] })).toEqual({ targets: ['npm:server'] });
+  });
+});

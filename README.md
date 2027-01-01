@@ -33,8 +33,8 @@ agent-skill-scanner ./some-skill
 agent-skill-scanner ./some-skill.zip
 ```
 
-**To check everything you already have in Claude Code,** run this. It starts nothing and sends nothing
-([more](#scan-what-is-installed)):
+**To check everything you already have,** run this. It starts nothing and sends nothing
+([more](#scan-what-is-installed)). v0.4.0 covers Claude Code; the next release also Cursor, Codex, VS Code and others:
 
 ```sh
 agent-skill-scanner --installed
@@ -127,7 +127,7 @@ agent-skill-scanner --installed [--online] [<name>]
 | Option          | Meaning                                       |
 | --------------- | --------------------------------------------- |
 | `--online`      | Allow downloading an `npm:` or `pypi:` target |
-| `--installed`   | Scan every skill, plugin and MCP server that Claude Code has |
+| `--installed`   | Scan the skills and MCP servers that your agents have        |
 | `--osv`         | Look up the package and its dependencies in OSV's list of known malicious packages |
 | `--lock`        | Print a lock of the package as it is now      |
 | `--diff <lock>` | Report what changed since the lock was made   |
@@ -160,8 +160,8 @@ required, so a package name from an untrusted list cannot start a download on it
 
 ### Scan what is installed
 
-> The short list below and `--installed <name>` come with the next release. v0.4.0 prints a longer list; its verdicts are
-> the same.
+> The short list below, `--installed <name>` and all programs other than Claude Code come with the next release. v0.4.0
+> looks only at Claude Code and prints a longer list.
 
 ```sh
 agent-skill-scanner --installed            # everything, as a short list
@@ -169,14 +169,14 @@ agent-skill-scanner --installed --online   # MCP servers from npm and PyPI too
 agent-skill-scanner --installed pdf-tools  # the full report of one of them
 ```
 
-Finds every skill, plugin and MCP server that Claude Code has on this computer, scans each one, and prints a short list,
-the worst first:
+Finds the skills and MCP servers that the agents and editors on this computer have, scans each one, and prints a short
+list, the worst first:
 
 ```text
 Scanned 3 skills, 1 MCP server: 1 INCOMPLETE, 1 REVIEW, 2 NO FINDINGS
 
-INCOMPLETE   github-server (MCP server)  Package was not downloaded and not analyzed
-REVIEW       pdf-tools                   Code reaches the network, but the package description does not say so
+INCOMPLETE   github-server (MCP server, Cursor)  Package was not downloaded and not analyzed
+REVIEW       pdf-tools                           Code reaches the network, but the package description does not say so
 NO FINDINGS  commit-helper, weather
 
 What to do:
@@ -189,8 +189,23 @@ To scan the packages from npm and PyPI too, add --online.
 To see what was found in one of them and where: agent-skill-scanner --installed <name>
 ```
 
-- **Where it looks:** `.claude/skills/`, `.claude/plugins/` and `.claude.json` in your home folder; `.claude/skills/` and
-  `.mcp.json` in the current folder and in every project that Claude Code knows. Other agents are not covered yet.
+- **Where it looks,** in your home folder and in projects:
+
+  | Program        | MCP servers                                                   | Skills                                          |
+  | -------------- | ------------------------------------------------------------- | ----------------------------------------------- |
+  | Claude Code    | `.claude.json`, `.mcp.json`, plugins                          | `.claude/skills/`, plugins                      |
+  | Claude Desktop | `claude_desktop_config.json`, extensions                      |                                                 |
+  | Codex          | `.codex/config.toml`                                          | `.codex/skills/`                                |
+  | Cursor         | `.cursor/mcp.json`                                            | `.cursor/skills/`                               |
+  | VS Code        | `mcp.json` of the user and of each profile, `.vscode/mcp.json` |                                                 |
+  | GitHub Copilot | `.copilot/mcp-config.json`                                    | `.copilot/skills/`, `.github/skills/`           |
+  | Windsurf       | `.codeium/windsurf/mcp_config.json`                           | `.codeium/windsurf/skills/`, `.windsurf/skills/` |
+  | Devin          | `mcp_config.json` of the user, `.devin/mcp_config.json`       | `devin/skills/` of the user, `.devin/skills/`   |
+  | Several agents |                                                               | `.agents/skills/`                               |
+
+  Projects are the current folder and those that Claude Code and Codex know; only their top folder is looked at.
+- **Where it does not look:** plugins of Codex, Cursor, Copilot and Devin, extensions of VS Code and Cursor, skills and
+  servers kept on a website, and settings moved elsewhere with a variable such as `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
 - **Nothing is started, and nothing is sent.** Packages from npm and PyPI are downloaded only with `--online`. Without
   it they are `INCOMPLETE`. A folder on the network is not opened (T-D4).
 - **Your keys stay out of the report.** Of the settings it shows names, package names and local paths; never environment

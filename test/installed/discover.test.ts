@@ -217,7 +217,7 @@ it.runIf(process.platform === 'win32')('never opens a network path named in the 
   s.write('home/.claude/plugins/installed_plugins.json', { plugins: { p: [{ installPath: share }] } });
   const r = await s.find();
   expect(r.items.map((i) => codes(i))).toEqual([['installed.unknown-command'], ['installed.unknown-command']]);
-  expect(codes(r)).toEqual(['installed.bad-settings', 'installed.network-path', 'installed.network-path']);
+  expect(codes(r)).toEqual(['installed.bad-settings', 'installed.network-path']); // once for each settings file
 });
 
 it('does not follow a link to a network path (T-D4)', async (t) => {

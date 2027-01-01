@@ -8,9 +8,13 @@ import { parseSpec } from '../fetch/spec.ts';
 
 export interface LaunchContext {
   /** The folder a relative path starts from, where the client is known to start the server in it. */
-  readonly base?: string;
-  /** The server comes from a plugin, whose own folder is scanned as a whole. */
+  readonly base?: string | undefined;
+  /** The server comes from a plugin or extension, whose own folder is scanned as a whole. */
   readonly plugin?: boolean;
+  /** The client starts a server in the folder that its `cwd` names. */
+  readonly cwd?: boolean;
+  /** Variables of the client that stand for a folder, such as ${workspaceFolder}. */
+  readonly folders?: Readonly<Record<string, string>>;
 }
 
 export type LaunchIssue = 'unknown-command' | 'changed-source' | 'remote-server';
@@ -26,7 +30,8 @@ const UNKNOWN: Launch = { issue: 'unknown-command' };
 
 /** Variables that point npm, uv or pip at another registry, load code into Node or Python, or change which program a name means. */
 const SOURCE_ENV = /^(?:npm_config_|uv_|pip_|ld_|dyld_|(?:path|home|userprofile|node_options|node_path|pythonpath|pythonstartup|pythonhome)$)/i;
-const PLUGIN_ROOT = '${CLAUDE_PLUGIN_ROOT}/';
+/** The folder of the plugin or extension itself. */
+const PLUGIN_ROOT = /^\$\{(?:CLAUDE_PLUGIN_ROOT|__dirname)\}\//;
 /** Characters with a meaning for cmd.exe. */
 const CMD_SPECIAL = /[&|<>^%"\r\n]/;
 
@@ -96,9 +101,21 @@ function packages(args: readonly string[], registry: 'npm' | 'pypi'): Launch {
   return targets.every((t) => parseSpec(t) !== null) ? { targets } : UNKNOWN;
 }
 
+/** `${workspaceFolder}/server.js` with the folder in place, where the client is known to replace the variable. */
+function expand(text: string, folders: LaunchContext['folders'] = {}): string {
+  for (const [variable, folder] of Object.entries(folders)) {
+    if (text === variable) return folder;
+    if (text.startsWith(variable) && /^[\\/]/.test(text.slice(variable.length))) return join(folder, text.slice(variable.length));
+  }
+  return text;
+}
+
+/** A folder or script named by its full path, with nothing left that a client or a shell would replace. */
+const isPlainPath = (path: string): boolean => isAbsolute(path) && !isNetworkPath(path) && !/[$%]/.test(path);
+
 function script(path: string | undefined, context: LaunchContext): Launch {
   if (path === undefined || path.startsWith('-')) return UNKNOWN;
-  if (context.plugin === true && path.startsWith(PLUGIN_ROOT) && !climbs(path)) return { covered: true };
+  if (context.plugin === true && PLUGIN_ROOT.test(path) && !climbs(path)) return { covered: true };
   if (/^~|[$%]/.test(path)) return UNKNOWN; // expanded by the client or a shell, in a way we do not know
   if (isNetworkPath(path)) return UNKNOWN;
   if (isAbsolute(path)) return { script: path };
@@ -114,7 +131,7 @@ function uvProject(args: readonly string[]): Launch {
     if (arg === '--directory' || arg === '--project') folder = args[++i];
     else if (arg === 'run' && !run) run = true;
     else if (!run || arg.startsWith('-') || isAbsolute(arg) || climbs(arg) || folder === undefined) return UNKNOWN;
-    else return isAbsolute(folder) && !isNetworkPath(folder) && !/[$%]/.test(folder) ? { folder } : UNKNOWN;
+    else return isPlainPath(folder) ? { folder } : UNKNOWN;
   }
   return UNKNOWN;
 }
@@ -152,17 +169,26 @@ function traceCommand(command: string, args: readonly string[], context: LaunchC
   }
 }
 
-const pluginProgram = (command: string): Launch => (command.startsWith(PLUGIN_ROOT) && !climbs(command) ? { covered: true } : UNKNOWN);
+const pluginProgram = (command: string): Launch => (PLUGIN_ROOT.test(command) && !climbs(command) ? { covered: true } : UNKNOWN);
 
 export function traceLaunch(server: SafeData, context: LaunchContext = {}): Launch {
   if (!isObject(server)) return UNKNOWN;
-  const { command, args = [], env, type } = server;
+  const { command, args = [], env, type, cwd, envFile } = server;
   const remote = [server['url'], server['serverUrl'], server['httpUrl']].some((u) => typeof u === 'string');
   if (command === undefined) return remote ? { issue: 'remote-server' } : UNKNOWN;
-  if (typeof command !== 'string' || remote || (type !== undefined && type !== 'stdio')) return UNKNOWN;
+  if (typeof command !== 'string' || remote || (type !== undefined && type !== 'stdio' && type !== 'local')) return UNKNOWN;
   if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) return UNKNOWN;
+  if (envFile !== undefined) return { issue: 'changed-source' }; // holds secrets, so it is not read
   if (env !== undefined && (!isObject(env) || Object.keys(env).some((k) => SOURCE_ENV.test(k)))) return { issue: 'changed-source' };
-  const words = args as readonly string[];
+  const words = (args as readonly string[]).map((a) => expand(a, context.folders));
+  if (cwd === undefined) return start(command, words, context);
+  const folder = context.cwd === true && typeof cwd === 'string' ? expand(cwd, context.folders) : '';
+  const launch = start(command, words, { ...context, base: isPlainPath(folder) ? folder : undefined });
+  // npx and uvx take a program or a registry setting of that folder before the package of the registry.
+  return 'targets' in launch ? { issue: 'changed-source' } : launch;
+}
+
+function start(command: string, words: readonly string[], context: LaunchContext): Launch {
   if (programOf(command) !== 'cmd') return traceCommand(command, words, context);
   // `cmd /c npx ...` is the documented way to start npx on Windows.
   const [flag, inner, ...rest] = words;
