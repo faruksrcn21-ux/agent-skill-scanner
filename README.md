@@ -23,7 +23,7 @@ false alarms we fixed: [scan report](docs/scan-report-2026-12.md).
 You need [Node.js](https://nodejs.org) 22.12 or later. Install the scanner:
 
 ```sh
-npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.5.0/qamarlynx-agent-skill-scanner-0.5.0.tgz
 ```
 
 **To check a skill,** download its folder or ZIP file, but do not install it or run anything in it yet. Then:
@@ -33,8 +33,8 @@ agent-skill-scanner ./some-skill
 agent-skill-scanner ./some-skill.zip
 ```
 
-**To check everything you already have,** run this. It starts nothing and sends nothing
-([more](#scan-what-is-installed)). v0.4.0 covers Claude Code; the next release also Cursor, Codex, VS Code and others:
+**To check everything you already have** in Claude Code, Cursor, Codex, VS Code and other agents, run this. It starts
+nothing and sends nothing ([more](#scan-what-is-installed)):
 
 ```sh
 agent-skill-scanner --installed
@@ -92,10 +92,10 @@ Requires Node.js 22.12 or later.
 
 ```sh
 # Install the command agent-skill-scanner
-npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.5.0/qamarlynx-agent-skill-scanner-0.5.0.tgz
 
 # Or run it once, without installing
-npx -y https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz ./some-skill
+npx -y https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.5.0/qamarlynx-agent-skill-scanner-0.5.0.tgz ./some-skill
 ```
 
 The package has no install scripts. The package file on a GitHub release is built from the tagged commit and uploaded
@@ -159,9 +159,6 @@ required, so a package name from an untrusted list cannot start a download on it
 - No proxy support, no private registries, no credentials. Any download failure is `INCOMPLETE`.
 
 ### Scan what is installed
-
-> The short list below, `--installed <name>` and all programs other than Claude Code come with the next release. v0.4.0
-> looks only at Claude Code and prints a longer list.
 
 ```sh
 agent-skill-scanner --installed            # everything, as a short list

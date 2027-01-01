@@ -3,7 +3,7 @@
 *December 2026 · agent-skill-scanner v0.2.1 → v0.2.3*
 
 > **Update, 25 December 2026.** This report describes a scan from mid-December and the scanner as it was then. The
-> scanner is at v0.4.0 now and some rules described here have been narrowed further, so the same packages would probably get
+> scanner is at v0.5.0 now and some rules described here have been narrowed further, so the same packages would probably get
 > fewer `BLOCK`s today. We have not repeated this scan. For current rates on known malware and on legitimate packages,
 > measured on other samples, see [Detection rate](../README.md#detection-rate) in the README.
 
@@ -152,7 +152,7 @@ condition.
 
 ```sh
 # Node.js 22.12 or later. Check the SHA-256 in the release notes first.
-npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.5.0/qamarlynx-agent-skill-scanner-0.5.0.tgz
 
 agent-skill-scanner ./some-skill-folder
 agent-skill-scanner --online npm:some-mcp-server@1.2.0

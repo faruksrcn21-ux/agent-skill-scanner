@@ -2,7 +2,7 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
-## Unreleased
+## 0.5.0 — 2027-01-01
 
 ### Added
 
@@ -15,10 +15,8 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 - A server with a `cwd` or an `envFile` that can change which code is loaded is `INCOMPLETE`; before, both were ignored
   (T-G6).
-
 - `--installed` prints a short list: one line with one reason for each package that has findings, the names of the others
-  together, and what to do about each verdict. `--installed <name>` prints the full report of one. Verdicts, exit codes
-  and the form of the JSON report stay the same.
+  together, and what to do about each verdict. `--installed <name>` prints the full report of one.
 - Findings about `eval` and its like say "runs code" instead of "evaluates code".
 
 ## 0.4.0 — 2027-01-01
