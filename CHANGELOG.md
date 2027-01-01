@@ -4,6 +4,13 @@ Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
 ## Unreleased
 
+### Added
+
+- `--installed` finds and scans every skill, plugin and MCP server that Claude Code has on the computer, and prints one
+  line for each, the worst first. It reads the folders and settings of the user, the current folder and the projects
+  that Claude Code knows. Nothing is started; npm and PyPI packages are downloaded only with `--online`, and without
+  it they are `INCOMPLETE` (T-D4, T-G6). No key or other value of the settings is printed (T-G5).
+
 ### Changed
 
 - The README starts with a quick start: how to check a skill or an MCP server, and what to do with each verdict. The

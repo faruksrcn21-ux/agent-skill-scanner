@@ -5,21 +5,19 @@
 // --online is given (both are needed, so a package name from an untrusted list cannot start a download alone), or
 // --osv is given: then the names and versions of the package and its dependencies go to api.osv.dev (T-E13).
 import { realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
+import process from 'node:process';
 import { parseArgs } from 'node:util';
-import { extractArchive } from '../core/extract/index.ts';
-import { type LocalResult, readLocal } from '../core/extract/local.ts';
-import { Deadline, DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
-import { createParser } from '../core/parse/index.ts';
-import { decide, type LayerResult, runLayer } from '../core/verdict/index.ts';
-import { compareFiles, createLock, type FileChanges, type Lock, lockFinding, newFindings, readLock } from '../lock/index.ts';
-import { buildReport, renderJson, renderText, type ScanKind, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
+import { DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
+import { decide } from '../core/verdict/index.ts';
+import { createLock, newFindings } from '../lock/index.ts';
+import { buildReport, renderJson, renderText, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
+import { renderInstalled } from '../report/installed.ts';
 import type { Transport } from '../fetch/http.ts';
-import { checkOsv } from '../fetch/osv.ts';
-import { fetchPackage } from '../fetch/registry.ts';
 import { isRegistryTarget, type PackageSpec, parseSpec } from '../fetch/spec.ts';
-import { collectCoordinates } from '../rules/coordinates.ts';
-import { analyzeFiles } from '../rules/index.ts';
+import { scanInstalled } from './installed.ts';
+import { scan } from './scan.ts';
 
 export interface CliIo {
   readonly out: (text: string) => void;
@@ -32,6 +30,9 @@ export interface CliOptions {
   readonly limits?: Limits;
   /** Replaces the HTTPS client, for tests. */
   readonly transport?: Transport;
+  /** Replace the user's home folder and the current folder in --installed, for tests. */
+  readonly home?: string;
+  readonly cwd?: string;
 }
 
 export type ExitCode = 0 | 1 | 2 | 3;
@@ -39,6 +40,7 @@ export type ExitCode = 0 | 1 | 2 | 3;
 export const USAGE = `Usage: ${TOOL_NAME} [options] <path>
        ${TOOL_NAME} --online npm:<name>[@<version>]
        ${TOOL_NAME} --online pypi:<name>[==<version>]
+       ${TOOL_NAME} --installed [--online]
 
 Checks an agent skill or MCP server package before install. <path> is a directory, an archive
 (zip, tar, tar.gz; recognized by content) or a single file. Nothing is executed or installed,
@@ -46,6 +48,10 @@ and nothing is sent over the network unless one of the two options below asks fo
 
 With --online, a package can be downloaded from npm or PyPI and scanned: HTTPS to the
 registry, checked against the registry's published hash.
+
+With --installed, every skill, plugin and MCP server that Claude Code has on this computer is found
+and scanned: those of your account, of the current folder and of the projects Claude Code knows.
+MCP servers that come from npm or PyPI are only downloaded and scanned with --online.
 
 With --osv, the package and the packages it bundles or depends on (package.json,
 package-lock.json, requirements files, Python package metadata) are looked up in OSV's list of
@@ -57,6 +63,7 @@ skill.lock.json <path> reports every file and finding that is new or changed sin
 lock outside the package: whoever can change it can hide a change.
 
 Options:
+  --installed    Scan what is installed for Claude Code, and print one line for each
   --online       Allow downloading an npm: or pypi: target
   --osv          Look up the package and its dependencies in OSV (sends their names to api.osv.dev)
   --lock         Print a lock of the package as it is now
@@ -78,23 +85,6 @@ export const INTERNAL_ERROR = 'INCOMPLETE: internal error; the scan did not fini
 export const LOCK_INSIDE = 'The lock is inside the scanned folder, where an update of the package could replace it. Move it elsewhere.\n';
 export const NO_LOCK = 'No lock was made: part of the package could not be read.\n';
 
-/** One request may take at most this long; the scan's own time limit still applies to the whole run. */
-const FETCH_TIMEOUT_MS = 60_000;
-/** The whole OSV lookup, every request included. */
-const OSV_TIMEOUT_MS = 120_000;
-
-type Target = { readonly path: string; readonly kind: ScanKind };
-
-interface Scanned {
-  readonly layers: LayerResult[];
-  readonly shown: Target;
-  /** Undefined when nothing could be read. */
-  readonly files: LocalResult['files'] | undefined;
-  /** Every file of the package could be read. */
-  readonly allRead: boolean;
-  readonly diff: { readonly lock: Lock; readonly changes: FileChanges } | undefined;
-}
-
 /** T-E12: a lock inside the scanned folder proves nothing, as an update of the package can replace it. */
 function isInside(path: string, folder: string): boolean {
   const within = (p: string, f: string): boolean => {
@@ -110,87 +100,6 @@ function isInside(path: string, folder: string): boolean {
   }
 }
 
-async function scan(
-  target: string,
-  spec: PackageSpec | null,
-  osv: boolean,
-  lockPath: string | undefined,
-  limits: Limits,
-  options: CliOptions,
-): Promise<Scanned> {
-  const deadline = new Deadline(limits.totalTimeoutMs);
-  const layers: LayerResult[] = [];
-  let files: LocalResult['files'] | undefined;
-  let shown: Target = { path: target, kind: null };
-  if (spec === null) {
-    layers.push(
-      await runLayer('extract', () => {
-        const local = readLocal(target, limits);
-        files = local.files;
-        shown = { path: target, kind: local.kind };
-        return local;
-      }),
-    );
-  } else {
-    let archive: Uint8Array | null = null;
-    layers.push(
-      await runLayer('fetch', async () => {
-        const out = await fetchPackage(spec, {
-          maxArchiveBytes: limits.maxInputBytes,
-          timeoutMs: Math.min(FETCH_TIMEOUT_MS, deadline.remainingMs()),
-          ...(options.transport === undefined ? {} : { transport: options.transport }),
-        });
-        archive = out.archive;
-        shown = { path: out.label, kind: spec.registry };
-        return out;
-      }),
-    );
-    const data: Uint8Array | null = archive;
-    if (data !== null) {
-      layers.push(
-        await runLayer('extract', () => {
-          const out = extractArchive(data, limits);
-          files = out.files;
-          return out;
-        }),
-      );
-    }
-  }
-  const read: LocalResult['files'] | undefined = files;
-  if (read !== undefined) {
-    const parser = createParser(limits, deadline);
-    try {
-      layers.push(await runLayer('rules', () => analyzeFiles(read, parser, { limits, deadline })));
-      if (osv) {
-        layers.push(
-          await runLayer('osv', async () =>
-            checkOsv(await collectCoordinates(read, parser), {
-              timeoutMs: Math.min(OSV_TIMEOUT_MS, deadline.remainingMs()),
-              ...(options.transport === undefined ? {} : { transport: options.transport }),
-            }),
-          ),
-        );
-      }
-    } finally {
-      await parser.close();
-    }
-  }
-  const allRead = read !== undefined && layers.some((l) => l.layer === 'extract' && l.complete);
-  let diff: Scanned['diff'];
-  if (read !== undefined && lockPath !== undefined) {
-    layers.push(
-      await runLayer('lock', () => {
-        const lock = readLock(lockPath, limits);
-        if (lock === null) return { findings: [lockFinding('invalid')], complete: false };
-        const changes = compareFiles(lock, read, shown.kind, allRead);
-        diff = { lock, changes };
-        return { findings: changes.findings, complete: true };
-      }),
-    );
-  }
-  return { layers, shown, files, allRead, diff };
-}
-
 export async function main(argv: readonly string[], io: CliIo, options: CliOptions = {}): Promise<ExitCode> {
   let args;
   try {
@@ -200,6 +109,7 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
       strict: true,
       options: {
         json: { type: 'boolean' },
+        installed: { type: 'boolean' },
         online: { type: 'boolean' },
         osv: { type: 'boolean' },
         lock: { type: 'boolean' },
@@ -221,6 +131,27 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
   if (values.version === true) {
     io.out(`${TOOL_NAME} ${TOOL_VERSION}\n`);
     return 0;
+  }
+  if (values.installed === true) {
+    if (positionals.length > 0 || values.lock === true || values.diff !== undefined) {
+      io.err(`Use --installed without a path, and not together with --lock or --diff.\n\n${USAGE}`);
+      return 3;
+    }
+    try {
+      const report = await scanInstalled({
+        home: options.home ?? homedir(),
+        cwd: options.cwd ?? process.cwd(),
+        limits: options.limits ?? DEFAULT_LIMITS,
+        online: values.online === true,
+        osv: values.osv === true,
+        ...(options.transport === undefined ? {} : { transport: options.transport }),
+      });
+      io.out(values.json === true ? `${JSON.stringify(report, null, 2)}\n` : renderInstalled(report, { color: io.color && values['no-color'] !== true }));
+      return report.exit_code;
+    } catch {
+      io.err(INTERNAL_ERROR);
+      return 3;
+    }
   }
   const [target] = positionals;
   if (target === undefined || positionals.length !== 1) {

@@ -9,6 +9,7 @@ import { EXTRACT_ISSUES } from '../../src/core/extract/findings.ts';
 import { FAILURE_FINDINGS } from '../../src/core/parse/index.ts';
 import { OWN_FINDINGS } from '../../src/core/verdict/index.ts';
 import { OSV_ISSUES } from '../../src/fetch/osv.ts';
+import { INSTALLED_ISSUES } from '../../src/installed/findings.ts';
 import { LOCK_ISSUES } from '../../src/lock/index.ts';
 import { RULE_ISSUES } from '../../src/rules/sink.ts';
 
@@ -35,6 +36,7 @@ describe('every finding code has a test', () => {
     ['verdict', Object.keys(OWN_FINDINGS)],
     ['osv', Object.keys(OSV_ISSUES)],
     ['lock', Object.keys(LOCK_ISSUES)],
+    ['installed', Object.keys(INSTALLED_ISSUES)],
   ];
 
   it.each(tables)('%s', (prefix, codes) => {

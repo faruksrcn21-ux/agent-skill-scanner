@@ -70,8 +70,8 @@ export interface ScanReport {
   readonly notice: string;
 }
 
-const NOTICE = `Fields named untrusted_* are ${UNTRUSTED_LABEL}.`;
-const NO_FINDINGS_NOTE = 'No findings at this analysis depth. This is not a guarantee: static analysis can miss behavior.';
+export const NOTICE = `Fields named untrusted_* are ${UNTRUSTED_LABEL}.`;
+export const NO_FINDINGS_NOTE = 'No findings at this analysis depth. This is not a guarantee: static analysis can miss behavior.';
 
 const REASONS: readonly BlockReason[] = ['dangerous-pattern', 'undeclared-behavior'];
 const REASON_TEXT: Readonly<Record<BlockReason, string>> = { 'dangerous-pattern': 'dangerous pattern', 'undeclared-behavior': 'undeclared behavior' };
@@ -91,7 +91,7 @@ function reasonLines(report: ScanReport): string[] {
   return [`Why:      ${parts.join(', ')}`, ...(report.block_reasons.includes('undeclared-behavior') ? UNDECLARED_ADVICE : [])];
 }
 
-function toReportFinding(f: Decision['findings'][number]): ReportFinding {
+export function toReportFinding(f: Decision['findings'][number]): ReportFinding {
   const out: { -readonly [K in keyof ReportFinding]: ReportFinding[K] } = {
     code: makeVisible(f.code),
     threat_id: makeVisible(f.threatId),
@@ -141,10 +141,10 @@ export function renderJson(report: ScanReport): string {
   return `${JSON.stringify(report, null, 2)}\n`;
 }
 
-const RANK: Readonly<Record<Severity, number>> = { block: 0, incomplete: 1, review: 2 };
-const SGR = { reset: '\u001b[0m', bold: '\u001b[1m', red: '\u001b[31m', yellow: '\u001b[33m', magenta: '\u001b[35m' } as const;
+export const RANK: Readonly<Record<Severity, number>> = { block: 0, incomplete: 1, review: 2 };
+export const SGR = { reset: '\u001b[0m', bold: '\u001b[1m', red: '\u001b[31m', yellow: '\u001b[33m', magenta: '\u001b[35m' } as const;
 const SEVERITY_COLOR: Readonly<Record<Severity, string>> = { block: SGR.red, incomplete: SGR.magenta, review: SGR.yellow };
-const VERDICT_COLOR: Readonly<Record<Verdict, string>> = { BLOCK: SGR.red, INCOMPLETE: SGR.magenta, REVIEW: SGR.yellow, NO_FINDINGS: '' };
+export const VERDICT_COLOR: Readonly<Record<Verdict, string>> = { BLOCK: SGR.red, INCOMPLETE: SGR.magenta, REVIEW: SGR.yellow, NO_FINDINGS: '' };
 
 function changeLines(c: ScanReport['changes']): string[] {
   if (c === undefined) return [];

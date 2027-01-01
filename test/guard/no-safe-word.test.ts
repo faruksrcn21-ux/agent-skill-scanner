@@ -7,6 +7,7 @@ import { FAILURE_FINDINGS } from '../../src/core/parse/index.ts';
 import { UNTRUSTED_LABEL } from '../../src/core/sanitize/index.ts';
 import { decide, OWN_FINDINGS, VERDICT_LABELS } from '../../src/core/verdict/index.ts';
 import { buildReport, renderJson, renderText } from '../../src/report/index.ts';
+import { INSTALLED_ISSUES } from '../../src/installed/findings.ts';
 import { LOCK_ISSUES } from '../../src/lock/index.ts';
 import { RULE_ISSUES } from '../../src/rules/index.ts';
 
@@ -17,6 +18,7 @@ const texts = (): [string, string][] => [
   ...Object.entries(FAILURE_FINDINGS).map(([k, v]): [string, string] => [`parse.${k}`, v[1]]),
   ...Object.entries(RULE_ISSUES).map(([k, v]): [string, string] => [k, v[2]]),
   ...Object.entries(LOCK_ISSUES).map(([k, v]): [string, string] => [`lock.${k}`, v[2]]),
+  ...Object.entries(INSTALLED_ISSUES).map(([k, v]): [string, string] => [`installed.${k}`, v[2]]),
   ...Object.entries(OWN_FINDINGS).map(([k, v]): [string, string] => [`verdict.${k}`, v]),
   ...Object.entries(VERDICT_LABELS).map(([k, v]): [string, string] => [`label.${k}`, v]),
   ['usage', USAGE],

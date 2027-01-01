@@ -119,8 +119,8 @@ export function readRegularFile(
 
 const FAILURE_ISSUE = { 'too-large': 'file-too-large', changed: 'changed-during-read', unreadable: 'unreadable' } as const;
 
-/** Lists one directory, sorted, taking at most `budget` names. */
-function listDir(full: string, budget: number): string[] | null {
+/** Lists one directory, sorted, taking at most `budget` names; null when it cannot be read. */
+export function listDir(full: string, budget: number): string[] | null {
   let dir;
   try {
     dir = opendirSync(full);

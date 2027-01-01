@@ -2,6 +2,11 @@
   "note": "Reviewed findings of npm run self-scan (T-H5). Every entry needs a reason; new findings fail CI until reviewed here.",
   "findings": [
     {
+      "code": "claims.persistence",
+      "location": "package/dist/installed/discover.js",
+      "reason": "--installed reads a project's .mcp.json to find the MCP servers named in it (T-G5, T-G6). The file is only read: the no-disk-writes guard test checks that nothing in src/ calls a write API (T-C6)."
+    },
+    {
       "code": "claims.undeclared-secrets",
       "location": "package/dist/rules/text/shell.js",
       "reason": "The credential-file pattern of the credential-upload rule (T-E5) names the files it detects (.ssh, .npmrc, .env); it is matched against scanned text and never used to open a file."

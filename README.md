@@ -33,8 +33,7 @@ agent-skill-scanner ./some-skill
 agent-skill-scanner ./some-skill.zip
 ```
 
-Skills you already have can be checked too. Claude Code keeps them in `.claude/skills/` in your home folder and in your
-projects. Scan one skill at a time: the scanner compares the code with that skill's own description.
+**To check everything you already have in Claude Code,** see [Scan what is installed](#scan-what-is-installed).
 
 **To check an MCP server,** look at the configuration its page tells you to add. The package name is in it:
 
@@ -115,6 +114,7 @@ node dist/cli/bin.js --help
 agent-skill-scanner [options] <path>
 agent-skill-scanner --online npm:<name>[@<version>]
 agent-skill-scanner --online pypi:<name>[==<version>]
+agent-skill-scanner --installed [--online]
 ```
 
 `<path>` is a directory, an archive (zip, tar, tar.gz; recognized by content, not by extension) or a single file.
@@ -122,6 +122,7 @@ agent-skill-scanner --online pypi:<name>[==<version>]
 | Option          | Meaning                                       |
 | --------------- | --------------------------------------------- |
 | `--online`      | Allow downloading an `npm:` or `pypi:` target |
+| `--installed`   | Scan every skill, plugin and MCP server that Claude Code has |
 | `--osv`         | Look up the package and its dependencies in OSV's list of known malicious packages |
 | `--lock`        | Print a lock of the package as it is now      |
 | `--diff <lock>` | Report what changed since the lock was made   |
@@ -151,6 +152,46 @@ required, so a package name from an untrusted list cannot start a download on it
 - **PyPI file:** the pure-Python wheel (`py3-none-any`) that pip and uvx install, or the source package when
   there is none. A release with only platform-specific wheels is `INCOMPLETE`.
 - No proxy support, no private registries, no credentials. Any download failure is `INCOMPLETE`.
+
+### Scan what is installed
+
+> Not in v0.3.1 yet. Until the next release, run it from a copy of this repository: `npm ci`, `npm run build`, then
+> `node dist/cli/bin.js --installed`.
+
+```sh
+agent-skill-scanner --installed
+agent-skill-scanner --installed --online
+```
+
+Finds every skill, plugin and MCP server that Claude Code has on this computer, scans each one, and prints one line for
+each, the worst first:
+
+```text
+Installed: 2 skills, 0 plugins, 1 MCP server
+Verdict:   INCOMPLETE (part of the package could not be analyzed)
+
+github-server  MCP server  INCOMPLETE
+    Package was not downloaded and not analyzed. Add --online to allow the download.
+    at npm:@scope/github-server
+pdf-tools      skill       REVIEW
+    Code reaches the network, but the package description does not say so.
+    at /home/me/.claude/skills/pdf-tools
+weather        skill       NO FINDINGS
+```
+
+- **Where it looks:** `.claude/skills/`, `.claude/plugins/` and `.claude.json` in your home folder; `.claude/skills/` and
+  `.mcp.json` in the current folder and in every project that Claude Code knows. Other agents are not covered yet.
+- **Nothing is started, and nothing is sent.** Packages from npm and PyPI are downloaded only with `--online`. Without
+  it they are `INCOMPLETE`. A folder on the network is not opened (T-D4).
+- **Your keys stay out of the report.** Of the settings it shows names, package names and local paths; never environment
+  values, headers, addresses or other arguments (T-G5).
+- **It does not guess.** A server is scanned only when its command names one package, script or folder for certain.
+  Docker, other programs, version ranges, another registry and servers at a `url` are `INCOMPLETE` (T-G6). A registry set
+  in an `.npmrc` file is not noticed.
+- **A local server is scanned with its whole folder.** One with a large `node_modules` passes the limit of 5,000 files and
+  is `INCOMPLETE`.
+
+The exit code is that of the worst line. For every finding, add `--json`, or scan that one path or package by itself.
 
 ### Known malicious packages (OSV)
 
