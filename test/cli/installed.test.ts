@@ -63,7 +63,7 @@ describe('--installed', () => {
   it('lists the worst first and returns the worst verdict', async () => {
     const r = await run({ 'home/.claude/skills/good/SKILL.md': CLEAN, 'work/.claude/skills/evil/SKILL.md': BAD });
     expect(r).toMatchObject({ code: 2, err: '' });
-    expect(r.out).toContain('Installed: 2 skills, 0 plugins, 0 MCP servers');
+    expect(r.out).toContain('Installed: 2 skills, 0 plugins, 0 MCP servers\nVerdict:   BLOCK (the most severe result of all)\n');
     expect(r.out).toMatch(/evil +skill +BLOCK\n[^]*good +skill +NO FINDINGS\n/);
   }, 30_000);
 

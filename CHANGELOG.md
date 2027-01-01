@@ -2,7 +2,7 @@
 
 Threat IDs refer to [THREAT_MODEL.md](THREAT_MODEL.md).
 
-## Unreleased
+## 0.4.0 — 2027-01-01
 
 ### Added
 

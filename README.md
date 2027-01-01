@@ -23,7 +23,7 @@ false alarms we fixed: [scan report](docs/scan-report-2026-12.md).
 You need [Node.js](https://nodejs.org) 22.12 or later. Install the scanner:
 
 ```sh
-npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.3.1/qamarlynx-agent-skill-scanner-0.3.1.tgz
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz
 ```
 
 **To check a skill,** download its folder or ZIP file, but do not install it or run anything in it yet. Then:
@@ -33,7 +33,12 @@ agent-skill-scanner ./some-skill
 agent-skill-scanner ./some-skill.zip
 ```
 
-**To check everything you already have in Claude Code,** see [Scan what is installed](#scan-what-is-installed).
+**To check everything you already have in Claude Code,** run this. It starts nothing and sends nothing
+([more](#scan-what-is-installed)):
+
+```sh
+agent-skill-scanner --installed
+```
 
 **To check an MCP server,** look at the configuration its page tells you to add. The package name is in it:
 
@@ -87,10 +92,10 @@ Requires Node.js 22.12 or later.
 
 ```sh
 # Install the command agent-skill-scanner
-npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.3.1/qamarlynx-agent-skill-scanner-0.3.1.tgz
+npm install -g https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz
 
 # Or run it once, without installing
-npx -y https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.3.1/qamarlynx-agent-skill-scanner-0.3.1.tgz ./some-skill
+npx -y https://github.com/faruksrcn21-ux/agent-skill-scanner/releases/download/v0.4.0/qamarlynx-agent-skill-scanner-0.4.0.tgz ./some-skill
 ```
 
 The package has no install scripts. The package file on a GitHub release is built from the tagged commit and uploaded
@@ -155,9 +160,6 @@ required, so a package name from an untrusted list cannot start a download on it
 
 ### Scan what is installed
 
-> Not in v0.3.1 yet. Until the next release, run it from a copy of this repository: `npm ci`, `npm run build`, then
-> `node dist/cli/bin.js --installed`.
-
 ```sh
 agent-skill-scanner --installed
 agent-skill-scanner --installed --online
@@ -168,7 +170,7 @@ each, the worst first:
 
 ```text
 Installed: 2 skills, 0 plugins, 1 MCP server
-Verdict:   INCOMPLETE (part of the package could not be analyzed)
+Verdict:   INCOMPLETE (the most severe result of all)
 
 github-server  MCP server  INCOMPLETE
     Package was not downloaded and not analyzed. Add --online to allow the download.

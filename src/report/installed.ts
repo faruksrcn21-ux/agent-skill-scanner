@@ -1,6 +1,6 @@
 // The report of --installed: one line per skill, plugin and MCP server, the worst first (T-G1, T-G2, T-G5, rule 5).
 // The JSON form holds the full report of each. Names come from folders and settings files, so they are untrusted.
-import { makeVisible, sanitizeUntrusted, UNTRUSTED_LABEL } from '../core/sanitize/index.ts';
+import { sanitizeUntrusted, UNTRUSTED_LABEL } from '../core/sanitize/index.ts';
 import type { Finding } from '../core/types.ts';
 import { type Decision, VERDICT_LABELS, type Verdict } from '../core/verdict/index.ts';
 import type { InstalledKind } from '../installed/discover.ts';
@@ -48,6 +48,9 @@ export function buildInstalledReport(
   };
 }
 
+/** The label without its advice, which is about a package that is not installed yet. */
+const wordOf = (verdict: Verdict): string => VERDICT_LABELS[verdict].replace(/ \(.*$/, '');
+
 /** The most severe finding of a package, and how many more there are. */
 function summary(findings: readonly ReportFinding[]): string {
   const [first] = [...findings].sort((a, b) => RANK[a.severity] - RANK[b.severity]);
@@ -65,13 +68,12 @@ export function renderInstalled(report: InstalledReport, options: { readonly col
   const lines = [
     `${report.tool.name} ${report.tool.version}`,
     `Installed: ${count('skill', 'skill')}, ${count('plugin', 'plugin')}, ${count('mcp', 'MCP server')}`,
-    `Verdict:   ${paint(makeVisible(report.label), VERDICT_COLOR[report.verdict])}`,
+    `Verdict:   ${paint(wordOf(report.verdict), VERDICT_COLOR[report.verdict])} (the most severe result of all)`,
     '',
   ];
   const width = Math.max(0, ...report.items.map((i) => i.untrusted_name.length));
   for (const { kind, untrusted_name, report: r } of report.items) {
-    const word = VERDICT_LABELS[r.verdict].replace(/ \(.*$/, '');
-    lines.push(`${untrusted_name.padEnd(width)}  ${KIND_TEXT[kind].padEnd(10)}  ${paint(word, VERDICT_COLOR[r.verdict])}`);
+    lines.push(`${untrusted_name.padEnd(width)}  ${KIND_TEXT[kind].padEnd(10)}  ${paint(wordOf(r.verdict), VERDICT_COLOR[r.verdict])}`);
     if (r.findings.length > 0) lines.push(`    ${summary(r.findings)}`, `    at ${r.target.path}`);
   }
   if (report.findings.length > 0) {
