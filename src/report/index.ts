@@ -71,7 +71,7 @@ export interface ScanReport {
 }
 
 export const NOTICE = `Fields named untrusted_* are ${UNTRUSTED_LABEL}.`;
-export const NO_FINDINGS_NOTE = 'No findings at this analysis depth. This is not a guarantee: static analysis can miss behavior.';
+const NO_FINDINGS_NOTE = 'No findings at this analysis depth. This is not a guarantee: static analysis can miss behavior.';
 
 const REASONS: readonly BlockReason[] = ['dangerous-pattern', 'undeclared-behavior'];
 const REASON_TEXT: Readonly<Record<BlockReason, string>> = { 'dangerous-pattern': 'dangerous pattern', 'undeclared-behavior': 'undeclared behavior' };

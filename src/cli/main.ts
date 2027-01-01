@@ -13,7 +13,7 @@ import { DEFAULT_LIMITS, type Limits } from '../core/limits/index.ts';
 import { decide } from '../core/verdict/index.ts';
 import { createLock, newFindings } from '../lock/index.ts';
 import { buildReport, renderJson, renderText, TOOL_NAME, TOOL_VERSION } from '../report/index.ts';
-import { renderInstalled } from '../report/installed.ts';
+import { renderInstalled, renderInstalledDetails } from '../report/installed.ts';
 import type { Transport } from '../fetch/http.ts';
 import { isRegistryTarget, type PackageSpec, parseSpec } from '../fetch/spec.ts';
 import { scanInstalled } from './installed.ts';
@@ -40,7 +40,7 @@ export type ExitCode = 0 | 1 | 2 | 3;
 export const USAGE = `Usage: ${TOOL_NAME} [options] <path>
        ${TOOL_NAME} --online npm:<name>[@<version>]
        ${TOOL_NAME} --online pypi:<name>[==<version>]
-       ${TOOL_NAME} --installed [--online]
+       ${TOOL_NAME} --installed [--online] [<name>]
 
 Checks an agent skill or MCP server package before install. <path> is a directory, an archive
 (zip, tar, tar.gz; recognized by content) or a single file. Nothing is executed or installed,
@@ -51,7 +51,8 @@ registry, checked against the registry's published hash.
 
 With --installed, every skill, plugin and MCP server that Claude Code has on this computer is found
 and scanned: those of your account, of the current folder and of the projects Claude Code knows.
-MCP servers that come from npm or PyPI are only downloaded and scanned with --online.
+MCP servers that come from npm or PyPI are only downloaded and scanned with --online. With a name
+from the list, the full report of that one is printed.
 
 With --osv, the package and the packages it bundles or depends on (package.json,
 package-lock.json, requirements files, Python package metadata) are looked up in OSV's list of
@@ -63,7 +64,7 @@ skill.lock.json <path> reports every file and finding that is new or changed sin
 lock outside the package: whoever can change it can hide a change.
 
 Options:
-  --installed    Scan what is installed for Claude Code, and print one line for each
+  --installed    Scan what is installed for Claude Code, and print a short list
   --online       Allow downloading an npm: or pypi: target
   --osv          Look up the package and its dependencies in OSV (sends their names to api.osv.dev)
   --lock         Print a lock of the package as it is now
@@ -83,6 +84,7 @@ Exit codes:
 export const INTERNAL_ERROR = 'INCOMPLETE: internal error; the scan did not finish.\n';
 
 export const LOCK_INSIDE = 'The lock is inside the scanned folder, where an update of the package could replace it. Move it elsewhere.\n';
+export const NOT_INSTALLED = 'No installed skill, plugin or MCP server has this name. Run --installed without a name to list them.\n';
 export const NO_LOCK = 'No lock was made: part of the package could not be read.\n';
 
 /** T-E12: a lock inside the scanned folder proves nothing, as an update of the package can replace it. */
@@ -133,8 +135,9 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
     return 0;
   }
   if (values.installed === true) {
-    if (positionals.length > 0 || values.lock === true || values.diff !== undefined) {
-      io.err(`Use --installed without a path, and not together with --lock or --diff.\n\n${USAGE}`);
+    const [name] = positionals;
+    if (positionals.length > 1 || name === '' || values.lock === true || values.diff !== undefined) {
+      io.err(`Use --installed alone or with one name, and not together with --lock or --diff.\n\n${USAGE}`);
       return 3;
     }
     try {
@@ -142,11 +145,17 @@ export async function main(argv: readonly string[], io: CliIo, options: CliOptio
         home: options.home ?? homedir(),
         cwd: options.cwd ?? process.cwd(),
         limits: options.limits ?? DEFAULT_LIMITS,
+        ...(name === undefined ? {} : { name }),
         online: values.online === true,
         osv: values.osv === true,
         ...(options.transport === undefined ? {} : { transport: options.transport }),
       });
-      io.out(values.json === true ? `${JSON.stringify(report, null, 2)}\n` : renderInstalled(report, { color: io.color && values['no-color'] !== true }));
+      if (report === null) {
+        io.err(NOT_INSTALLED);
+        return 3;
+      }
+      const render = name === undefined ? renderInstalled : renderInstalledDetails;
+      io.out(values.json === true ? `${JSON.stringify(report, null, 2)}\n` : render(report, { color: io.color && values['no-color'] !== true }));
       return report.exit_code;
     } catch {
       io.err(INTERNAL_ERROR);

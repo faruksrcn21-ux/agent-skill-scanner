@@ -81,9 +81,9 @@ export const RULE_ISSUES = {
   'shell.sandbox-detection': ['T-E10', 'review', 'Command looks for signs of a container, virtual machine, sandbox or analysis tool.'],
 
   // JavaScript / TypeScript (T-E1, T-E2, T-E5, T-E10, T-E11).
-  'js.eval-dynamic': ['T-E2', 'block', 'Evaluates code that comes from outside the program: fetched, decoded, a blob, a file whose path is not fixed, or returned by code the scan cannot see (eval, Function, vm, string timers).'],
-  'js.eval-built': ['T-E2', 'review', 'Evaluates code built at run time from the program\'s own values (parameters, templates, a file it ships), as template engines and code generators do; check what reaches it.'],
-  'js.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
+  'js.eval-dynamic': ['T-E2', 'block', 'Runs code that comes from outside the program: fetched, decoded, a blob, a file whose path is not fixed, or returned by code the scan cannot see (eval, Function, vm, string timers).'],
+  'js.eval-built': ['T-E2', 'review', 'Runs code built at run time from the program\'s own values (parameters, templates, a file it ships), as template engines and code generators do; check what reaches it.'],
+  'js.eval-literal': ['T-E2', 'review', 'Runs a fixed string as code.'],
   'js.eval-codegen': ['T-E2', 'review', 'Compiles code it generated, the way bundled libraries do (the ajv schema validator, depd, function-bind, get-intrinsic); check that it is that library.'],
   'js.dynamic-import': ['T-E2', 'review', 'Loads a module whose name is not known statically.'],
   'js.dynamic-member-call': ['T-E2', 'review', 'Calls a function whose name is computed at run time.'],
@@ -100,9 +100,9 @@ export const RULE_ISSUES = {
   'js.too-deep': ['T-B4', 'incomplete', 'Syntax tree exceeds the depth limit; analysis is incomplete.'],
 
   // Python and notebooks (T-E1, T-E2, T-E5, T-E10, T-E11).
-  'py.eval-dynamic': ['T-E2', 'block', 'Evaluates code that comes from outside the program: fetched, decoded, a blob, a file whose path is not fixed, or returned by code the scan cannot see (eval, exec, compile).'],
-  'py.eval-built': ['T-E2', 'review', 'Evaluates code built at run time from the program\'s own values (parameters, templates, AST nodes, a file it ships), as template engines and code generators do; check what reaches it.'],
-  'py.eval-literal': ['T-E2', 'review', 'Evaluates a fixed string as code.'],
+  'py.eval-dynamic': ['T-E2', 'block', 'Runs code that comes from outside the program: fetched, decoded, a blob, a file whose path is not fixed, or returned by code the scan cannot see (eval, exec, compile).'],
+  'py.eval-built': ['T-E2', 'review', 'Runs code built at run time from the program\'s own values (parameters, templates, AST nodes, a file it ships), as template engines and code generators do; check what reaches it.'],
+  'py.eval-literal': ['T-E2', 'review', 'Runs a fixed string as code.'],
   'py.dynamic-import': ['T-E2', 'review', 'Imports a module whose name is not known statically (__import__, importlib, runpy).'],
   'py.dynamic-member-call': ['T-E2', 'review', 'Looks up a function on a sensitive module or the builtins by a computed name.'],
   'py.obfuscated-name': ['T-E1', 'block', 'Builds the name of a sensitive API or module from pieces to hide it.'],

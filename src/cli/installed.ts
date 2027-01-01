@@ -7,17 +7,21 @@ import { parseSpec } from '../fetch/spec.ts';
 import { findInstalled, type Places } from '../installed/discover.ts';
 import { installedFinding } from '../installed/findings.ts';
 import { buildReport } from '../report/index.ts';
-import { buildInstalledReport, type InstalledReport } from '../report/installed.ts';
+import { buildInstalledReport, type InstalledReport, shownName } from '../report/installed.ts';
 import { scan, type Scanned } from './scan.ts';
 
 interface Options extends Places {
+  /** Only what has this name; null is returned when nothing has it. */
+  readonly name?: string;
   readonly online: boolean;
   readonly osv: boolean;
   readonly transport?: Transport;
 }
 
-export async function scanInstalled(options: Options): Promise<InstalledReport> {
-  const { items, findings } = await findInstalled(options);
+export async function scanInstalled(options: Options): Promise<InstalledReport | null> {
+  const { items: found, findings } = await findInstalled(options);
+  const items = options.name === undefined ? found : found.filter((i) => i.untrustedName === options.name || shownName(i.untrustedName) === options.name);
+  if (options.name !== undefined && items.length === 0) return null;
   const search: LayerResult = { layer: 'installed', findings, complete: findings.length === 0 };
   const all: LayerResult[] = items.length === 0 && findings.length === 0 ? [] : [search];
   const scanned = new Map<string, Promise<Pick<Scanned, 'layers' | 'shown'>>>(); // a package used twice is scanned once

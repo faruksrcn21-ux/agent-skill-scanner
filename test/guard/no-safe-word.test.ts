@@ -1,7 +1,7 @@
 // Rule 5: no text we write ever calls a package "safe" or "clean". Checks every fixed message the scanner can
 // print: finding messages of every layer, verdict labels, report notes and the CLI's own texts.
 import { describe, expect, it } from 'vitest';
-import { INTERNAL_ERROR, LOCK_INSIDE, NO_LOCK, USAGE } from '../../src/cli/main.ts';
+import { INTERNAL_ERROR, LOCK_INSIDE, NO_LOCK, NOT_INSTALLED, USAGE } from '../../src/cli/main.ts';
 import { EXTRACT_ISSUES } from '../../src/core/extract/findings.ts';
 import { FAILURE_FINDINGS } from '../../src/core/parse/index.ts';
 import { UNTRUSTED_LABEL } from '../../src/core/sanitize/index.ts';
@@ -25,6 +25,7 @@ const texts = (): [string, string][] => [
   ['internal error', INTERNAL_ERROR],
   ['lock inside', LOCK_INSIDE],
   ['no lock', NO_LOCK],
+  ['not installed', NOT_INSTALLED],
   ['untrusted label', UNTRUSTED_LABEL],
 ];
 

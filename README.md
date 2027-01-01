@@ -119,7 +119,7 @@ node dist/cli/bin.js --help
 agent-skill-scanner [options] <path>
 agent-skill-scanner --online npm:<name>[@<version>]
 agent-skill-scanner --online pypi:<name>[==<version>]
-agent-skill-scanner --installed [--online]
+agent-skill-scanner --installed [--online] [<name>]
 ```
 
 `<path>` is a directory, an archive (zip, tar, tar.gz; recognized by content, not by extension) or a single file.
@@ -160,25 +160,33 @@ required, so a package name from an untrusted list cannot start a download on it
 
 ### Scan what is installed
 
+> The short list below and `--installed <name>` come with the next release. v0.4.0 prints a longer list; its verdicts are
+> the same.
+
 ```sh
-agent-skill-scanner --installed
-agent-skill-scanner --installed --online
+agent-skill-scanner --installed            # everything, as a short list
+agent-skill-scanner --installed --online   # MCP servers from npm and PyPI too
+agent-skill-scanner --installed pdf-tools  # the full report of one of them
 ```
 
-Finds every skill, plugin and MCP server that Claude Code has on this computer, scans each one, and prints one line for
-each, the worst first:
+Finds every skill, plugin and MCP server that Claude Code has on this computer, scans each one, and prints a short list,
+the worst first:
 
 ```text
-Installed: 2 skills, 0 plugins, 1 MCP server
-Verdict:   INCOMPLETE (the most severe result of all)
+Scanned 3 skills, 1 MCP server: 1 INCOMPLETE, 1 REVIEW, 2 NO FINDINGS
 
-github-server  MCP server  INCOMPLETE
-    Package was not downloaded and not analyzed. Add --online to allow the download.
-    at npm:@scope/github-server
-pdf-tools      skill       REVIEW
-    Code reaches the network, but the package description does not say so.
-    at /home/me/.claude/skills/pdf-tools
-weather        skill       NO FINDINGS
+INCOMPLETE   github-server (MCP server)  Package was not downloaded and not analyzed
+REVIEW       pdf-tools                   Code reaches the network, but the package description does not say so
+NO FINDINGS  commit-helper, weather
+
+What to do:
+  INCOMPLETE   Treat it as not checked.
+  REVIEW       Have a look at the findings. Many honest packages get one.
+  NO FINDINGS  Nothing was found at this analysis depth. This is not a guarantee.
+
+To scan the packages from npm and PyPI too, add --online.
+
+To see what was found in one of them and where: agent-skill-scanner --installed <name>
 ```
 
 - **Where it looks:** `.claude/skills/`, `.claude/plugins/` and `.claude.json` in your home folder; `.claude/skills/` and
@@ -193,7 +201,7 @@ weather        skill       NO FINDINGS
 - **A local server is scanned with its whole folder.** One with a large `node_modules` passes the limit of 5,000 files and
   is `INCOMPLETE`.
 
-The exit code is that of the worst line. For every finding, add `--json`, or scan that one path or package by itself.
+The exit code is that of the worst line. `--json` holds the full report of each.
 
 ### Known malicious packages (OSV)
 
